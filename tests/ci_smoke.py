@@ -87,6 +87,13 @@ class Harness:
         self.write("config/interests.md", "## Tech\nGadgets, computers and science.\n\n## Ignore\n- sponsored\n")
         self.env = {"OLLAMA_URL": base, "MODEL": MODEL, "TZ": "UTC"}
 
+    def fresh_state(self):
+        self.n = getattr(self, "n", 0) + 1
+        self.data, self.reports = (os.path.join(self.tmp, f"{d}{self.n}") for d in ("data", "reports"))
+        for d in (self.data, self.reports):
+            os.makedirs(d)
+            os.chmod(d, 0o777)
+
     def write(self, rel, text):
         with open(os.path.join(self.tmp, rel), "w") as f:
             f.write(text)
@@ -150,11 +157,7 @@ def main():
               "second run finds nothing new", r.stdout + r.stderr)
 
         # 3. a run that cannot write its report fails loudly and loses nothing
-        shutil.rmtree(h.data)
-        os.makedirs(h.data)
-        os.chmod(h.data, 0o777)
-        for f in reports(h.reports):
-            os.remove(f)
+        h.fresh_state()  # new data and reports folders: files the container made belong to uid 1000, not us
         r = h.run("--now", reports_ro=True)
         check(r.returncode != 0 and not reports(h.reports), "unwritable reports folder fails the run", r.stdout + r.stderr)
         r = h.run("--now")
