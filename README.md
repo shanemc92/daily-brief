@@ -4,6 +4,10 @@
 
 RSS feeds in, a newspaper-style HTML page out, a link to it on your phone via ntfy. A small local model (Ollama) decides what is worth your time. Nothing leaves your network except the feed fetches and your own ntfy post.
 
+![A sample edition: masthead, a watchlist banner, a lead story with the other outlets that covered it, ranked stories in columns and tips of the day](docs/screenshot.png)
+
+<sub>A sample edition built from made-up stories by `docs/sample_report.py`, using the real report renderer. Each run writes one self-contained HTML file like this.</sub>
+
 ## Quick start
 
 Your feeds and interests live **outside** the image, in a folder you mount. The image contains no feeds and no topics, so it works for any RSS feeds.
@@ -115,6 +119,7 @@ pip install -r requirements.txt
 python -m unittest discover -s tests -v    # unit tests, no network or Ollama needed
 python tests/ci_smoke.py                   # end to end against a stub Ollama and a local feed
 python tests/ci_smoke.py --image daily-brief   # the same against a built image, as compose runs it
+python docs/sample_report.py sample.html   # regenerate the sample report behind docs/screenshot.png
 ```
 
 To change a dependency, edit `requirements.in` and run `pip-compile --generate-hashes --strip-extras -o requirements.txt requirements.in`.

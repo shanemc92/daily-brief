@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Write a sample edition built from made-up stories, using the real report renderer.
+
+    python docs/sample_report.py sample.html
+
+It is what docs/screenshot.png shows: open the file in a browser at about 1200 px wide and
+screenshot the page. Every outlet, product and headline here is invented.
+"""
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+os.environ.setdefault("TZ", "UTC")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import digest  # noqa: E402
+
+NOW = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc)
+EX = "https://example.com/"
+
+
+def row(n, ago_h, source, section, title, summary, score, kind="news", also=()):
+    return dict(id=str(n), title=title, link=f"{EX}story-{n}", source=source, section=section, score=score,
+                kind=kind, summary=summary, published=(NOW - timedelta(hours=ago_h)).isoformat(),
+                also=[dict(source=s, link=f"{EX}story-{n}-{i}", title=t) for i, (s, t) in enumerate(also)],
+                n_sources=1 + len(also))
+
+
+ROWS = [
+    row(1, 3, "Example Security Weekly", "Vulnerabilities",
+        "Attackers are exploiting a critical Acme VPN flaw to take over gateways, patches out now",
+        "A remote code execution bug in Acme VPN gateways (CVE-2026-0001) is being used in the wild. Acme has shipped "
+        "fixed firmware and says unpatched devices exposed to the internet should be treated as compromised. The flaw "
+        "needs no login, and scanning for vulnerable gateways started within hours of the first public write-up. "
+        "Administrators are told to patch, rotate every credential the gateway could see and check the logs for new "
+        "admin accounts or unexpected outbound connections from the device.", 5,
+        also=[("Sample Daily", "Acme VPN zero-day hits thousands of gateways"),
+              ("The Demo Register", "Acme patches VPN hole already under attack"),
+              ("Mock Advisory Centre", "Advisory: Acme VPN remote code execution")]),
+    row(2, 5, "Sample Daily", "Security News",
+        "Ransomware crew leaks stolen files from a regional hospital group",
+        "The Northwind Health group confirmed a breach and says emergency services are running on paper while systems "
+        "are restored.", 4, also=[("Example Security Weekly", "Northwind Health breach: what we know")]),
+    row(3, 7, "Mock Advisory Centre", "Microsoft and Cloud",
+        "Contoso cloud outage knocks out sign-ins in two regions for three hours",
+        "Administrators could not reach the admin portal while a failed config rollout was reverted.", 4,
+        also=[("The Demo Register", "Contoso sign-in outage traced to bad rollout")]),
+    row(4, 9, "The Demo Register", "Tech News", "Open source browser project adopts a memory-safe parser",
+        "The rewrite removes a whole class of bugs that account for most of the project's security fixes.", 3),
+    row(5, 4, "Sample Daily", "Homelab", "Self-hosted photo app 3.0 adds shared albums and a faster importer",
+        "The release also changes the default storage layout, so read the upgrade notes before pulling the image.", 3),
+    row(6, 12, "Example Security Weekly", "Vulnerabilities", "Fortress firewall fixes an authentication bypass",
+        "Administrators of the management interface should upgrade to the latest branch release.", 4,
+        also=[("Mock Advisory Centre", "Fortress advisory FS-2026-14")]),
+    row(7, 6, "Mock Advisory Centre", "Security News", "Phishing kit abuses calendar invites to dodge mail filters",
+        "Researchers describe a campaign that hides links inside event descriptions rather than the message body.", 3),
+    row(8, 14, "The Demo Register", "Microsoft and Cloud", "New licensing tier changes what admins can audit",
+        "The change moves several log categories behind a premium plan from next quarter.", 3),
+    row(9, 10, "Sample Daily", "Tech News", "Local language models now run usefully on a mini PC, review finds",
+        "A three billion parameter model answered most test prompts in under two seconds on a four-core CPU.", 2),
+    row(10, 16, "Example Security Weekly", "Homelab", "Reverse proxy 4.0 release candidate drops legacy config format",
+        "Migration tooling ships alongside the release candidate.", 2),
+    row(11, 8, "Example Hacks", "Homelab", "Build a silent Raspberry Pi backup server from spare parts",
+        "A parts list, a three-step setup and a script that wakes the box only when it is needed.", 4, kind="howto"),
+    row(12, 11, "Example Hacks", "Tech News", "Restoring a dead handheld console with a hot air station",
+        "A patient walk-through of lifting a failed chip and reflowing the replacement.", 3, kind="howto"),
+]
+
+HIGHLIGHTS = [dict(source="xkcd", title="A comic about restoring from backups", link=EX + "comic")]
+
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else "sample.html"
+    sections = ["Vulnerabilities", "Security News", "Microsoft and Cloud", "Tech News", "Homelab"]
+    page, count, lead = digest.render(ROWS, 187, "2026-12-12-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(page)
+    print(f"wrote {out}: {count} stories, lead: {lead}")
