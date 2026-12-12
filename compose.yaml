@@ -1,0 +1,80 @@
+# daily-brief stack (Docker Compose / Dockge).
+# Needs in the stack folder: compose.yaml, .env and config/ (feeds.txt, interests.md, highlights.txt).
+# Settings live in .env. Nothing secret belongs in this file.
+
+# Docker keeps container logs forever by default. Cap them so a long-lived stack cannot fill the disk.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.22   # pinned: a surprise upgrade can change model behaviour. Dependabot proposes bumps.
+    container_name: daily-brief-ollama
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./ollama:/root/.ollama
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"        # one request at a time
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "1m"         # unload the model soon after a run (frees ~3 GB)
+    # Hard resource caps so the other containers are not starved
+    cpus: "${OLLAMA_CPUS:-2}"
+    mem_limit: "${OLLAMA_MEM:-4g}"
+    memswap_limit: "${OLLAMA_MEM:-4g}"   # same as mem_limit = no swap
+    cpu_shares: 128                      # low priority when the CPU is contended (default 1024)
+    pids_limit: 256
+    # No ports published. Only the digest container can reach it.
+    # NVIDIA GPU (optional): uncomment
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  digest:
+    image: ghcr.io/shanemc92/daily-brief:latest
+    build: .   # only used with: docker compose up -d --build
+    container_name: daily-brief
+    restart: unless-stopped
+    logging: *logging
+    depends_on: [ollama]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    cpus: "0.5"
+    mem_limit: 512m
+    cpu_shares: 128
+    pids_limit: 128
+    environment:
+      NUM_THREAD: "${NUM_THREAD:-2}"      # keep equal to OLLAMA_CPUS
+      NUM_CTX: "${NUM_CTX:-2048}"
+      TZ: "${TZ:-UTC}"
+      SCHEDULE: "${SCHEDULE:-08:00}"
+      RUN_ON_START: "${RUN_ON_START:-0}"
+      MODEL: "${MODEL:-qwen2.5:3b}"
+      PAPER_NAME: "${PAPER_NAME:-The Daily Brief}"
+      WINDOW_HOURS: "${WINDOW_HOURS:-24}"
+      MIN_SCORE: "${MIN_SCORE:-2}"
+      MAX_TIPS: "${MAX_TIPS:-2}"
+      TIP_SOURCES: "${TIP_SOURCES:-hackaday}"
+      HIGHLIGHT_DAYS: "${HIGHLIGHT_DAYS:-7}"
+      MAX_STORIES: "${MAX_STORIES:-30}"
+      DEDUPE_THRESHOLD: "${DEDUPE_THRESHOLD:-0.35}"
+      COVERAGE_BOOST: "${COVERAGE_BOOST:-0.5}"
+      REPEAT_MARGIN: "${REPEAT_MARGIN:-0.10}"
+      REPORT_BASE_URL: "${REPORT_BASE_URL:-}"
+      NTFY_URL: "${NTFY_URL:-}"
+      NTFY_TOPIC: "${NTFY_TOPIC:-}"
+      NTFY_TOKEN: "${NTFY_TOKEN:-}"
+      HC_URL: "${HC_URL:-}"
+    volumes:
+      - "${CONFIG_DIR:-./config}:/config:ro"
+      - "${DATA_DIR:-./data}:/data"
+      - "${REPORTS_DIR:-./reports}:/reports"

@@ -1,0 +1,104 @@
+name: docker
+
+# Every run builds the image and tests it. Pushes to main (tags :latest) and version tags like
+# v1.2.3 (tags :1.2.3, :1.2 and :1) then publish it to GHCR. Pull requests never publish, so a fork
+# or PR can't push an image.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  schedule:
+    # Rebuilds :latest weekly even with no code change, to pick up patches to the python:3.12-slim base.
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The compose file is valid with the example settings
+        run: docker compose --env-file .env.example config -q
+
+      - name: Build the image from the Dockerfile
+        run: docker build -t daily-brief-test .
+
+      - name: Interpreter and package versions in the image
+        run: |
+          docker run --rm --entrypoint python daily-brief-test -c "import sys; from importlib.metadata import version as v; print(sys.version); print({p: v(p) for p in ['feedparser', 'requests', 'urllib3', 'tzdata']})"
+
+      # tests/ is not in the image (.dockerignore), so it is mounted rather than baked in.
+      - name: Unit tests inside the image
+        run: docker run --rm -v "$PWD/tests:/app/tests:ro" --entrypoint python daily-brief-test -m unittest discover -s tests -v
+
+      - name: TZ is honoured (the image has a timezone database)
+        run: docker run --rm -e TZ=Europe/Dublin --entrypoint python daily-brief-test -c "import sys; sys.path.insert(0, '/app'); import digest; print(digest.TZ.key); assert digest.TZ.key == 'Europe/Dublin'"
+
+      # A real run of the image against a stub Ollama and a local feed, started the way compose.yaml
+      # starts it (read-only, uid 1000, no capabilities). Also proves a run that cannot write its
+      # report loses nothing, and that `docker stop` returns at once.
+      - name: End-to-end smoke test
+        run: python3 tests/ci_smoke.py --image daily-brief-test
+
+  publish:
+    needs: smoke
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # needed to push to GHCR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive image tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          # The action lowercases the image name; GHCR rejects uppercase.
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha
+          # The source label (set by the action) is what links the package to this repository.
+          labels: |
+            org.opencontainers.image.title=daily-brief
+            org.opencontainers.image.description=Local-LLM RSS digest: ranked, deduplicated newspaper-style HTML report
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

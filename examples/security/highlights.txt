@@ -1,0 +1,7 @@
+# Watchlist: feeds that are not news but you never want to miss.
+# One per line: URL | Label (label optional). Anything new here shows in a banner at the top of the
+# next report, skipping the model and the story limit. Each item is shown once.
+# Never put feed URLs that contain a personal token or password here if you share this folder.
+https://xkcd.com/atom.xml | xkcd
+# https://risky.biz/feeds/risky-business/ | Risky Business
+# https://feeds.simplecast.com/... | Your favourite podcast

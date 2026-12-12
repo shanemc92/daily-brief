@@ -1,0 +1,2 @@
+# Watchlist: feeds you never want to miss. URL | Label. Shown in a banner, once per new item.
+https://xkcd.com/atom.xml | xkcd

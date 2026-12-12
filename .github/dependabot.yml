@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # requirements.in is the source; requirements.txt is its hash-pinned output (pip-compile).
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+  # python:3.12-slim in the Dockerfile
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+  # ollama/ollama:<version> in compose.yaml
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5

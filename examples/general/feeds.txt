@@ -1,0 +1,8 @@
+# General news and tech example. One feed URL per line.
+https://feeds.bbci.co.uk/news/rss.xml
+https://feeds.bbci.co.uk/news/technology/rss.xml
+https://www.theguardian.com/world/rss
+https://feeds.arstechnica.com/arstechnica/index
+https://www.theverge.com/rss/index.xml
+https://hnrss.org/frontpage
+https://hackaday.com/feed/

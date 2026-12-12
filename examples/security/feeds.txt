@@ -1,0 +1,43 @@
+# One feed URL per line. Lines starting with # are ignored. http/https only.
+
+# Uncategorised
+https://www.ncsc.gov.ie/news/alerts.rss
+
+# Vulnerabilities
+https://community.ui.com/rss/releases/Security/f3f45fa2-1784-4594-b48d-28baf317b208
+https://www.cisecurity.org/feed/advisories
+https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml
+
+# Security
+https://labs.watchtowr.com/rss/
+https://www.greynoise.io/blog/rss.xml
+https://risky.biz/feeds/risky-business-news/
+https://www.infosecurity-magazine.com/rss/news/
+https://www.darkreading.com/rss.xml
+https://www.sophos.com/en-us/blog/feed
+https://feeds.feedburner.com/tenable/qaXL
+https://www.welivesecurity.com/en/rss/feed/
+https://securityaffairs.com/feed
+https://jeffreyappel.nl/feed/
+https://bishopfox.com/feeds/blog.rss
+https://feeds.feedburner.com/fortinet/blogs
+https://krebsonsecurity.com/feed/
+https://feeds.feedburner.com/HaveIBeenPwnedLatestBreaches
+https://thehackernews.com/feeds/posts/default
+https://www.schneier.com/feed/atom/
+https://www.microsoft.com/en-us/security/blog/feed/
+https://securelist.com/feed/
+https://grahamcluley.com/feed/
+https://www.bleepingcomputer.com/feed/
+
+# Tech
+https://www.404media.co/rss/
+https://hackaday.com/feed/
+https://www.wired.com/feed/rss
+https://feeds.arstechnica.com/arstechnica/index
+https://www.raspberrypi.org/feed/
+
+# Homelab (examples)
+https://selfh.st/rss/
+https://hnrss.org/frontpage
+https://www.theregister.com/headlines.atom

@@ -1,0 +1,9 @@
+# your own settings and runtime data never go in git
+.env
+/config/
+/data/
+/reports/
+/ollama/
+__pycache__/
+*.pyc
+.venv/
