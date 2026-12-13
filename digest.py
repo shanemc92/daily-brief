@@ -13,6 +13,7 @@ import argparse
 import calendar
 import contextlib
 import hashlib
+import hmac
 import html
 import json
 import math
@@ -27,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from string import Template
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
 
 import feedparser
@@ -56,6 +57,14 @@ NTFY_URL = os.environ.get("NTFY_URL", "").rstrip("/")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "")
 BASE_URL = os.environ.get("REPORT_BASE_URL", "").rstrip("/")
+S3_BUCKET = os.environ.get("S3_BUCKET", "")
+S3_ENDPOINT = os.environ.get("S3_ENDPOINT", "").rstrip("/")   # empty = AWS; set for MinIO, R2, Backblaze...
+S3_REGION = os.environ.get("S3_REGION", "") or "us-east-1"
+S3_ACCESS_KEY = os.environ.get("S3_ACCESS_KEY", "")
+S3_SECRET_KEY = os.environ.get("S3_SECRET_KEY", "")
+S3_KEY = os.environ.get("S3_KEY", "") or "index.html"           # the one object every edition overwrites
+S3_PATH_STYLE = os.environ.get("S3_PATH_STYLE", "")             # "1"/"0" to force; empty = automatic
+S3_PUBLIC_URL = os.environ.get("S3_PUBLIC_URL", "").rstrip("/")  # where the object is served, for the ntfy link
 THRESHOLD = float(os.environ.get("DEDUPE_THRESHOLD", "0.35"))
 BOOST = float(os.environ.get("COVERAGE_BOOST", "0.5"))
 OLD_EXTRA = float(os.environ.get("REPEAT_MARGIN", "0.10"))
@@ -731,6 +740,75 @@ $body
 """
 
 
+# ---------- optional S3 upload ----------
+
+def sigv4_headers(method, host, path, headers, payload_hash, amz_date, region, access, secret, service="s3"):
+    """AWS Signature Version 4 for a request with no query string. Returns the headers to send:
+    the ones given plus Authorization. Every header passed in is signed."""
+    headers = {k.lower(): " ".join(v.split()) for k, v in {**headers, "host": host}.items()}
+    names = ";".join(sorted(headers))
+    canonical = "\n".join([method, path, "", "".join(f"{k}:{headers[k]}\n" for k in sorted(headers)), names, payload_hash])
+    scope = f"{amz_date[:8]}/{region}/{service}/aws4_request"
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = ("AWS4" + secret).encode()
+    for part in (amz_date[:8], region, service, "aws4_request"):
+        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
+    sig = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    headers["authorization"] = f"AWS4-HMAC-SHA256 Credential={access}/{scope}, SignedHeaders={names}, Signature={sig}"
+    return headers
+
+
+def s3_target():
+    """(url, host, path) of the object. AWS gets virtual-hosted style (path style is being retired there);
+    a custom endpoint, or a bucket name with dots (which breaks the wildcard certificate), gets path style."""
+    key = quote(S3_KEY.lstrip("/"), safe="/~")
+    if S3_ENDPOINT:
+        u = urlparse(S3_ENDPOINT)
+        scheme, netloc = u.scheme, u.netloc
+        virtual = S3_PATH_STYLE == "0"
+    else:
+        scheme, netloc = "https", f"s3.{S3_REGION}.amazonaws.com"
+        virtual = S3_PATH_STYLE != "1" and "." not in S3_BUCKET
+    host, prefix = (f"{S3_BUCKET}.{netloc}", "") if virtual else (netloc, f"/{S3_BUCKET}")
+    path = f"{prefix}/{key}"
+    return f"{scheme}://{host}{path}", host, path
+
+
+def publish_s3(page):
+    """Overwrite one object in an S3-compatible bucket with the new report. Never raises: the report is
+    already on disk and recorded, so a bucket problem must not fail the run or lose a story."""
+    if not S3_BUCKET:
+        return False
+    if not (S3_ACCESS_KEY and S3_SECRET_KEY):
+        log("S3_BUCKET is set but S3_ACCESS_KEY / S3_SECRET_KEY are not: not uploading")
+        return False
+    body = page.encode("utf-8")
+    url, host, path = s3_target()
+    for attempt in (1, 2, 3):
+        try:
+            amz = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            digest_hex = hashlib.sha256(body).hexdigest()
+            h = sigv4_headers(
+                "PUT", host, path,
+                {"content-type": "text/html; charset=utf-8", "cache-control": "no-cache",
+                 "x-amz-content-sha256": digest_hex, "x-amz-date": amz},
+                digest_hex, amz, S3_REGION, S3_ACCESS_KEY, S3_SECRET_KEY)
+            h.pop("host")  # requests sets it from the URL, to the same value
+            r = requests.put(url, data=body, headers=h, timeout=30, allow_redirects=False)
+            if r.status_code in (200, 201, 204):
+                log(f"uploaded to s3://{S3_BUCKET}/{S3_KEY.lstrip('/')}")
+                return True
+            err = f"HTTP {r.status_code} {re.sub(r'<[^>]+>', ' ', r.text)[:120].strip()}"  # S3 explains in XML
+        except requests.RequestException as e:
+            err = type(e).__name__
+        log(f"S3 upload failed (attempt {attempt}/3): {err}")
+        if attempt < 3:
+            time.sleep(2 * attempt)
+    notify(f"{PAPER}: S3 upload failed", "The report was written locally but not uploaded. See the container log.",
+           tags=["warning"])
+    return False
+
+
 # ---------- run modes ----------
 
 def run(redo=False):
@@ -796,13 +874,14 @@ def run(redo=False):
         path, rel = write_report(page, edition)
         db.commit()  # after the file exists: a crash in between repeats a story, never loses one
     log(f"wrote {path}")
+    publish_s3(page)
     notify(
         f"{PAPER}: {edition_name(started)} Edition",
         "\n".join(filter(None, [
             f"Lead: {trunc(lead_title, 110)}" if lead_title else "",
             "Watchlist: " + ", ".join(dict.fromkeys(h["source"] for h in highlights)) if highlights else "",
         ])) or "Tips of the day",
-        click=f"{BASE_URL}/{rel}" if BASE_URL else "", tags=["newspaper"],
+        click=f"{BASE_URL}/{rel}" if BASE_URL else S3_PUBLIC_URL, tags=["newspaper"],
     )
 
 
@@ -851,8 +930,8 @@ def next_run(now, times):
 
 def serve(times):
     log("scheduler on, runs at " + ", ".join(f"{h:02d}:{m:02d}" for h, m in times) + f" ({TZ.key})")
-    if NTFY_URL and not BASE_URL:
-        log("warning: NTFY_URL set but REPORT_BASE_URL empty, notifications will carry no link")
+    if NTFY_URL and not (BASE_URL or S3_PUBLIC_URL):
+        log("warning: NTFY_URL set but REPORT_BASE_URL and S3_PUBLIC_URL empty, notifications will carry no link")
     if NTFY_TOKEN and NTFY_URL.startswith("http://"):
         log("warning: NTFY_TOKEN is sent in clear text over http, use an https NTFY_URL")
     if RUN_ON_START:

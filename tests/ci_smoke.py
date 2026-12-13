@@ -42,6 +42,7 @@ def feed_xml():
 
 class Stub(http.server.BaseHTTPRequestHandler):
     chats = []
+    puts = []
 
     def log_message(self, *a):
         pass
@@ -61,6 +62,13 @@ class Stub(http.server.BaseHTTPRequestHandler):
             self.reply(feed_xml(), "application/rss+xml")
         else:
             self.send_error(404)
+
+    def do_PUT(self):  # stands in for the S3 bucket
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        Stub.puts.append((self.path, self.headers.get("Authorization", ""), body))
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -85,7 +93,8 @@ class Harness:
         self.base = base
         self.write("config/feeds.txt", f"{base}/feed.xml\n")
         self.write("config/interests.md", "## Tech\nGadgets, computers and science.\n\n## Ignore\n- sponsored\n")
-        self.env = {"OLLAMA_URL": base, "MODEL": MODEL, "TZ": "UTC"}
+        self.env = {"OLLAMA_URL": base, "MODEL": MODEL, "TZ": "UTC", "S3_BUCKET": "brief", "S3_ENDPOINT": base,
+                    "S3_ACCESS_KEY": "AKIDEXAMPLE", "S3_SECRET_KEY": "secret"}
 
     def fresh_state(self):
         self.n = getattr(self, "n", 0) + 1
@@ -151,6 +160,10 @@ def main():
         check(all(c["options"]["num_predict"] == 128 and c["options"]["temperature"] == 0 for c in Stub.chats),
               "model calls carry the output cap")
 
+        check(len(Stub.puts) == 1 and Stub.puts[0][0] == "/brief/index.html"
+              and Stub.puts[0][1].startswith("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/")
+              and b"Raspberry Pi Zero" in Stub.puts[0][2], "the report was also PUT to the bucket, signed")
+
         # 2. the same feed again: nothing new, no second report
         r = h.run("--now")
         check(r.returncode == 0 and len(reports(h.reports)) == 1 and "nothing new" in r.stdout,
@@ -160,11 +173,13 @@ def main():
         h.fresh_state()  # new data and reports folders: files the container made belong to uid 1000, not us
         r = h.run("--now", reports_ro=True)
         check(r.returncode != 0 and not reports(h.reports), "unwritable reports folder fails the run", r.stdout + r.stderr)
+        check(len(Stub.puts) == 1, "nothing is uploaded for a run that failed")
         r = h.run("--now")
         files = reports(h.reports)
         check(r.returncode == 0 and len(files) == 1, "the next run still publishes the stories", r.stdout + r.stderr)
         with open(files[0], encoding="utf-8") as f:
             check("Quantum computer" in f.read(), "nothing was marked as seen by the failed run")
+        check(len(Stub.puts) == 2, "the retried run overwrote the bucket object")
 
         # 4. an image must stop at once on SIGTERM (as PID 1 it would otherwise sit out the 10 s grace period)
         if args.image:

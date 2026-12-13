@@ -55,8 +55,22 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `REPEAT_MARGIN` | `0.10` | Extra similarity needed to match a story already published in an earlier edition |
 | `MAX_TIPS` / `TIP_SOURCES` | `2` / `hackaday` | Tips-of-the-day section, see below |
 | `HIGHLIGHT_DAYS` | `7` | Ignore watchlist items older than this |
+| `S3_BUCKET` | empty | Also upload each report to this S3 bucket, always to one object (see below). Empty = off |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | Credentials for the bucket. Keep them in `.env` |
+| `S3_REGION` / `S3_ENDPOINT` | `us-east-1` / empty | Region. Set the endpoint for non-AWS storage (MinIO, Cloudflare R2, Backblaze B2) |
+| `S3_KEY` | `index.html` | Object the report is written to, overwritten by every edition |
+| `S3_PUBLIC_URL` | empty | Where that object is served. Used as the ntfy link when `REPORT_BASE_URL` is empty |
 | `HC_URL` | empty | Optional healthchecks ping per run (`/start`, success, `/fail`) |
 | `RUN_ON_START` | `0` | `1` = also run once when the container starts |
+
+## Publishing to S3
+
+Set `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` (plus `S3_ENDPOINT` for anything that is not AWS) and every edition is also uploaded to `s3://<bucket>/<S3_KEY>`, replacing the previous one. Point a DNS name or CDN at that object and you have one fixed address that always shows the latest brief. The local archive in `REPORTS_DIR` is still written.
+
+- Upload happens after the report is safely on disk. If the bucket is unreachable it retries three times, sends a ntfy warning and carries on, so a storage problem never costs you a story. The next edition uploads normally.
+- Create a key that can only `s3:PutObject` that one object. Nothing else is needed.
+- The page is private data (it shows what you follow). Serve it through something with access control, or accept that anyone with the address can read it. A private bucket behind CloudFront with an origin access control, or behind your own reverse proxy with authentication, both work.
+- It is a plain signed `PUT` (no extra Python packages). AWS uses virtual-hosted URLs, a custom endpoint uses path style (`S3_PATH_STYLE=0` switches that to virtual-hosted).
 
 ## Resource limits
 
@@ -99,6 +113,7 @@ Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no s
 - Logs and failure notifications show a feed's host and path only. The query string (where private feeds keep their token) and any `user:password@` are never printed.
 - Python dependencies are pinned with hashes (`requirements.txt`, generated from `requirements.in`), and the image rebuilds weekly to pick up base-image patches.
 - Headlines are defanged before they go into the model prompt and the model's output is capped, so a crafted headline cannot close the prompt's `<item>` block or make the model ramble.
+- S3 credentials live in `.env` only. Give them write access to a single object. Reports are uploaded with no ACL, so the bucket policy alone decides who can read them.
 - Reports are plain static files. If your web server is public, anyone who guesses the URL can read them, and they reveal what you follow. Put them behind auth or a private path.
 - CPU only: expect a few seconds per item with a 3B model. Uncomment the GPU block in `compose.yaml` if you have one.
 

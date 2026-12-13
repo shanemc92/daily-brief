@@ -293,6 +293,95 @@ class TestFetch(unittest.TestCase):
         self.assertIsNone(res[2][2])
 
 
+# ---------------------------------------------------------------- S3 upload
+
+class S3Stub(http.server.BaseHTTPRequestHandler):
+    puts, status = [], 200
+
+    def log_message(self, *a):
+        pass
+
+    def do_PUT(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        S3Stub.puts.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+        self.send_response(S3Stub.status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class TestS3(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), S3Stub)
+        cls.server.daemon_threads = True
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.endpoint = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        S3Stub.puts, S3Stub.status = [], 200
+        for k, v in dict(S3_BUCKET="news", S3_ENDPOINT=self.endpoint, S3_ACCESS_KEY="AK", S3_SECRET_KEY="SK",
+                         S3_KEY="index.html", S3_PATH_STYLE="", S3_REGION="us-east-1").items():
+            p = mock.patch.object(digest, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(digest.time, "sleep")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_signature_matches_the_aws_documentation_example(self):
+        # "PUT Object" example from the AWS Signature Version 4 docs (example credentials, not real ones)
+        body_hash = "44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072"
+        h = digest.sigv4_headers(
+            "PUT", "examplebucket.s3.amazonaws.com", "/test%24file.text",
+            {"Date": "Fri, 24 May 2013 00:00:00 GMT", "x-amz-date": "20130524T000000Z",
+             "x-amz-storage-class": "REDUCED_REDUNDANCY", "x-amz-content-sha256": body_hash},
+            body_hash, "20130524T000000Z", "us-east-1", "AKIAIOSFODNN7EXAMPLE",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+        self.assertIn("SignedHeaders=date;host;x-amz-content-sha256;x-amz-date;x-amz-storage-class", h["authorization"])
+        self.assertTrue(h["authorization"].endswith(
+            "Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"))
+
+    def test_object_address_styles(self):
+        with mock.patch.object(digest, "S3_ENDPOINT", ""), mock.patch.object(digest, "S3_REGION", "eu-west-1"):
+            self.assertEqual(digest.s3_target()[0], "https://news.s3.eu-west-1.amazonaws.com/index.html")
+            with mock.patch.object(digest, "S3_BUCKET", "news.example.com"):  # dots break the wildcard cert
+                self.assertEqual(digest.s3_target()[0], "https://s3.eu-west-1.amazonaws.com/news.example.com/index.html")
+        self.assertEqual(digest.s3_target()[0], self.endpoint + "/news/index.html")  # custom endpoint: path style
+        with mock.patch.object(digest, "S3_KEY", "/site/my page.html"):
+            self.assertTrue(digest.s3_target()[0].endswith("/news/site/my%20page.html"))
+
+    def test_uploads_and_overwrites_one_object(self):
+        self.assertTrue(digest.publish_s3("<html>one</html>"))
+        self.assertTrue(digest.publish_s3("<html>two</html>"))
+        self.assertEqual([p[0] for p in S3Stub.puts], ["/news/index.html"] * 2)
+        path, headers, body = S3Stub.puts[-1]
+        self.assertEqual(body, b"<html>two</html>")
+        self.assertTrue(headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=AK/"))
+        self.assertEqual(headers["content-type"], "text/html; charset=utf-8")
+        self.assertEqual(headers["x-amz-content-sha256"], __import__("hashlib").sha256(body).hexdigest())
+
+    def test_failures_are_retried_then_reported_but_never_raised(self):
+        S3Stub.status = 403
+        with mock.patch.object(digest, "notify") as notify:
+            self.assertFalse(digest.publish_s3("x"))
+        self.assertEqual(len(S3Stub.puts), 3)
+        notify.assert_called_once()
+        with mock.patch.object(digest, "S3_ENDPOINT", "http://127.0.0.1:9"), mock.patch.object(digest, "notify"):
+            self.assertFalse(digest.publish_s3("x"))  # connection refused
+
+    def test_off_without_a_bucket_or_without_keys(self):
+        with mock.patch.object(digest, "S3_BUCKET", ""):
+            self.assertFalse(digest.publish_s3("x"))
+        with mock.patch.object(digest, "S3_SECRET_KEY", ""):
+            self.assertFalse(digest.publish_s3("x"))
+        self.assertEqual(S3Stub.puts, [])
+
+
 # ---------------------------------------------------------------- whole runs
 
 class TestRun(unittest.TestCase):
@@ -396,6 +485,21 @@ class TestRun(unittest.TestCase):
         logged = " ".join(str(c.args[0]) for c in log.call_args_list)
         self.assertIn("feed failed: http://feed.test/a (HTTPError 500)", logged)
         self.assertNotIn("SECRET", logged)
+
+    def test_report_is_also_uploaded_and_an_upload_failure_does_not_fail_the_run(self):
+        uploads = []
+        with mock.patch.object(digest, "publish_s3", lambda page: uploads.append(page)):
+            digest.run()
+        self.assertEqual(len(uploads), 1)
+        self.assertIn("Pi Zero gets faster", uploads[0])
+        shutil.rmtree(self.data)
+        for f in self.report_files():
+            os.remove(f)
+        with mock.patch.object(digest, "S3_BUCKET", "b"), mock.patch.object(digest, "S3_ACCESS_KEY", "a"), \
+                mock.patch.object(digest, "S3_SECRET_KEY", "s"), mock.patch.object(digest, "S3_ENDPOINT", "http://127.0.0.1:9"), \
+                mock.patch.object(digest.time, "sleep"):
+            digest.run()                           # bucket unreachable: still succeeds, report kept
+        self.assertEqual(len(self.report_files()), 1)
 
     @unittest.skipIf(digest.fcntl is None, "flock is Linux only")
     def test_second_run_is_refused_while_one_is_going(self):
