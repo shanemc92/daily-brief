@@ -4,7 +4,7 @@
 
 RSS feeds in, a newspaper-style HTML page out, a link to it on your phone via ntfy. A small local model (Ollama) decides what is worth your time. Nothing leaves your network except the feed fetches and your own ntfy post.
 
-![A sample edition: masthead, a watchlist banner, a lead story with the other outlets that covered it, ranked stories in columns and tips of the day](docs/screenshot.png)
+![A sample edition: masthead, a watchlist banner, two lead stories with the other outlets that covered them, ranked stories in columns and tips of the day](docs/screenshot.png)
 
 <sub>A sample edition built from made-up stories by `docs/sample_report.py`, using the real report renderer. Each run writes one self-contained HTML file like this.</sub>
 

@@ -642,18 +642,17 @@ def render(rows, read, edition, order, n_feeds, started, highlights=()):
     rows = sorted(rows, key=lambda r: (rank(r), r["published"]), reverse=True)[:MAX_STORIES]
     if not rows:
         return _page(banner(highlights) + tips_html, len(tips), read, edition, n_feeds, started), 0, ""
-    lead, top, rest = rows[0], rows[1:5], rows[5:]
-    lead_html = (
-        f'<article class="lead"><div class="kicker">{esc(lead["section"])}</div>'
-        f'<h2><a href="{esc(lead["link"])}" rel="noopener noreferrer">{esc(lead["title"])}</a></h2>'
-        + meta(lead)
-        + (f'<p class="dropcap">{esc(lead["summary"])}</p>' if lead["summary"] else "") + also(lead) + "</article>"
-    )
-    aside = ""
-    if top:
-        aside = '<aside class="top"><div class="label">Also making news</div>' + "".join(
-            story(t, 180) for t in top) + "</aside>"
-    body = f'<div class="front{" solo" if not top else ""}">{lead_html}{aside}</div>'
+    lead, rest = rows[0], rows[2:]
+    # two big stories side by side, then everything else in the ranked grid
+    def big(r):
+        return (
+            f'<article class="lead"><div class="kicker">{esc(r["section"])}</div>'
+            f'<h2><a href="{esc(r["link"])}" rel="noopener noreferrer">{esc(r["title"])}</a></h2>'
+            + meta(r)
+            + (f'<p>{esc(trunc(r["summary"], 420))}</p>' if r["summary"] else "") + also(r) + "</article>"
+        )
+    pair = [big(lead)] + ([big(rows[1])] if len(rows) > 1 else [])
+    body = f'<div class="front{" solo" if len(pair) == 1 else ""}">{"".join(pair)}</div>'
     if rest:
         body += '<section><h2 class="sec">More stories, ranked</h2><div class="rank">' + "".join(
             story(r) for r in rest) + "</div></section>"
@@ -707,15 +706,11 @@ a:hover{text-decoration:underline}
 .also{font-size:.74rem;color:var(--muted);margin-top:8px;padding-top:4px;border-top:1px dotted var(--soft);line-height:1.4}
 .also a{text-decoration:underline;text-underline-offset:2px}
 .meta{font-size:.78rem;color:var(--muted);font-style:italic;margin:2px 0 6px}
-.front{display:grid;grid-template-columns:2fr 1fr;gap:0 28px;padding:20px 0;border-bottom:1px solid var(--rule)}
+.front{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;padding:20px 0;border-bottom:1px solid var(--rule)}
 .front.solo{grid-template-columns:1fr}
-.lead h2{margin:0;font-size:clamp(1.8rem,4.2vw,2.9rem);line-height:1.1;font-weight:700}
-.lead p{font-size:1.08rem;margin:.5rem 0 0}
-.dropcap::first-letter{float:left;font-size:3.6rem;line-height:.85;padding:.08em .08em 0 0;font-weight:700}
-.top{border-left:1px solid var(--soft);padding-left:24px}
-.label{font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;border-bottom:1px solid var(--rule);padding-bottom:4px;margin-bottom:12px;font-weight:700}
-.top .story{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--soft)}
-.top .story:last-child{border-bottom:0}
+.lead h2{margin:0;font-size:clamp(1.5rem,3vw,2.1rem);line-height:1.15;font-weight:700}
+.lead+.lead{border-left:1px solid var(--soft);padding-left:28px}
+.lead p{font-size:1rem;margin:.5rem 0 0}
 .story h3{margin:0;font-size:1.12rem;line-height:1.22}
 .story p{margin:.3rem 0 0;font-size:.93rem;color:#33312b}
 section{padding-top:20px}
@@ -724,7 +719,7 @@ section{padding-top:20px}
 .rank .story{margin:0 0 16px;padding-bottom:14px;border-bottom:1px dotted var(--soft)}
 footer{margin-top:28px;padding-top:8px;border-top:4px double var(--rule);font-size:.74rem;color:var(--muted);text-align:center;letter-spacing:.05em}
 @media(max-width:900px){.rank{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:700px){.front{grid-template-columns:1fr}.top{border-left:0;padding-left:0;border-top:1px solid var(--rule);margin-top:16px;padding-top:12px}.rank{grid-template-columns:1fr}.page{padding:16px}}
+@media(max-width:700px){.front{grid-template-columns:1fr}.lead+.lead{border-left:0;padding-left:0;border-top:1px solid var(--rule);margin-top:16px;padding-top:16px}.rank{grid-template-columns:1fr}.page{padding:16px}}
 @media print{body{background:#fff;font-size:12px}.page{padding:0}a{text-decoration:none}}
 </style></head>
 <body><div class="page">
