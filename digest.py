@@ -72,6 +72,21 @@ HIGHLIGHT_DAYS = int(os.environ.get("HIGHLIGHT_DAYS", "7"))
 MAX_TIPS = int(os.environ.get("MAX_TIPS", "2"))
 TIP_SOURCES = [t.strip().lower() for t in os.environ.get("TIP_SOURCES", "hackaday").split(",") if t.strip()]
 MAX_STORIES = int(os.environ.get("MAX_STORIES", "30"))
+
+
+def parse_section_min(raw):
+    """'Tech News:4,Homelab:2' -> {'tech news': 4, 'homelab': 2}. A bad entry is ignored."""
+    out = {}
+    for part in raw.split(","):
+        name, _, n = part.rpartition(":")
+        if name.strip() and n.strip().isdigit():
+            out[name.strip().lower()] = int(n)
+    return out
+
+
+# Per section, the least number of stories to show when that many passed your interests, so a busy
+# section (security) cannot crowd out a quiet one. Names are the '## Headings' of interests.md.
+SECTION_MIN = parse_section_min(os.environ.get("SECTION_MIN", "Tech News:4"))
 KIND_PENALTY = {"news": 0.0, "analysis": 0.0, "howto": -2.0, "promo": -4.0}
 NUM_THREAD = int(os.environ.get("NUM_THREAD", "2"))
 NUM_CTX = int(os.environ.get("NUM_CTX", "2048"))
@@ -648,7 +663,15 @@ def render(rows, read, edition, order, n_feeds, started, highlights=()):
     # rank = model score + bump per extra outlet (max 3) + penalty for how-to and promo pieces
     def rank(r):
         return r["score"] + BOOST * min(r.get("n_sources", 1) - 1, 3) + KIND_PENALTY.get(r.get("kind"), 0.0)
-    rows = sorted(rows, key=lambda r: (rank(r), r["published"]), reverse=True)[:MAX_STORIES]
+    ranked = sorted(rows, key=lambda r: (rank(r), r["published"]), reverse=True)
+    rows = ranked[:MAX_STORIES]
+    for name, want in SECTION_MIN.items():
+        extra = [r for r in ranked[MAX_STORIES:] if r["section"].lower() == name]
+        take = min(want - sum(r["section"].lower() == name for r in rows), len(extra))
+        if take > 0:  # swap in the best left-out ones for the lowest-ranked stories of unprotected sections
+            out = {id(r) for r in [r for r in reversed(rows) if r["section"].lower() not in SECTION_MIN][:take]}
+            rows = [r for r in rows if id(r) not in out] + extra[:len(out)]
+    rows.sort(key=lambda r: (rank(r), r["published"]), reverse=True)
     if not rows:
         return _page(banner(highlights) + tips_html, len(tips), read, edition, n_feeds, started), 0, ""
     lead, rest = rows[0], rows[2:]
@@ -695,9 +718,10 @@ def write_report(text, edition):
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <meta name="referrer" content="no-referrer">
 <title>$paper - $iso</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhhMWMxYyIvPjxyZWN0IHg9IjYiIHk9IjYiIHdpZHRoPSIyMCIgaGVpZ2h0PSI0LjUiIHJ4PSIuOCIgZmlsbD0iI2Y0ZjBlNiIvPjxyZWN0IHg9IjYiIHk9IjEzLjUiIHdpZHRoPSI4LjUiIGhlaWdodD0iNi41IiBmaWxsPSIjZjRmMGU2Ii8+PHBhdGggZD0iTTE3LjUgMTQuNGg4LjVNMTcuNSAxNy40aDguNU0xNy41IDIwLjRoOC41TTYgMjMuOWgyME02IDI3aDEzIiBzdHJva2U9IiNmNGYwZTYiIHN0cm9rZS13aWR0aD0iMS43Ii8+PC9zdmc+">
 <style>
 :root{--paper:#f4f0e6;--ink:#1c1b18;--muted:#6b665a;--rule:#1c1b18;--soft:#bfb8a5;--accent:#8a1c1c}
 *{box-sizing:border-box}

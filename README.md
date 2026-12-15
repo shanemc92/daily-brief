@@ -48,6 +48,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `MODEL` | `qwen2.5:3b` | Any Ollama model that supports structured output |
 | `WINDOW_HOURS` | `24` | Ignore items older than this. Raise it (48) if you might miss a run |
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
+| `SECTION_MIN` | `Tech News:4` | Least stories to show per section, e.g. `Tech News:4,Homelab:2`. Empty = off. See below |
 | `MIN_SCORE` | `2` | Model score 1-5, items below are hidden |
 | `PAPER_NAME` | `The Daily Brief` | Masthead |
 | `DEDUPE_THRESHOLD` | `0.35` | Story similarity needed to merge two items (0-1). Lower merges more |
@@ -120,6 +121,10 @@ Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no s
 ## Tips of the day
 
 How-to pieces and anything from a `TIP_SOURCES` feed (default `hackaday`, comma-separated, matched against feed name or URL) are lifted out of the ranking. The best `MAX_TIPS` (default 2) go in a "Tips of the day" section at the bottom. Extra how-tos stay at the bottom of the ranked list. Tips must still pass your interests and minimum score.
+
+## Keeping quiet sections visible
+
+Ranking is by score across all sections, so a busy section such as security can fill the whole edition. `SECTION_MIN` sets a floor per section: `Tech News:4` means that when at least four "Tech News" stories passed your interests and minimum score, four appear, even if they rank below the cut. They replace the lowest-ranked stories from other sections, so `MAX_STORIES` still holds. The names are the `## Headings` in your `interests.md` (case does not matter); a name that matches nothing does nothing. The security example already has a "Tech News" section; add similar feeds (see the Tech part of `examples/security/feeds.txt`) so there is something to pick from.
 
 ## Notes
 

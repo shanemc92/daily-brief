@@ -176,6 +176,34 @@ class TestGrouping(unittest.TestCase):
             self.assertNotIn(raw, page, raw)
         self.assertIn("&lt;img", page)
 
+    def test_report_has_a_static_favicon_the_csp_allows(self):
+        row = dict(id="1", title="T", link="http://x.test/", source="S", published="2026-12-12T10:00:00+00:00",
+                   summary="", section="Tech", score=4, kind="news", n_sources=1, also=[])
+        page = digest.render([row], 10, "2026-12-12-1000", ["Tech"], 1, datetime.now(digest.TZ))[0]
+        self.assertIn('<link rel="icon" href="data:image/svg+xml;base64,', page)
+        self.assertIn("img-src data:", page)
+
+    def test_section_minimum_pulls_in_quiet_section_stories(self):
+        def row(i, section, score):
+            return dict(id=str(i), title=f"story {i}", link=f"http://x.test/{i}", source="S", summary="",
+                        published=f"2026-12-12T{10 + i % 10:02d}:00:00+00:00", section=section, score=score,
+                        kind="news", n_sources=1, also=[])
+        rows = [row(i, "Vulnerabilities", 5) for i in range(12)] + [row(20 + i, "Tech News", 2) for i in range(6)]
+        with mock.patch.object(digest, "MAX_STORIES", 10):
+            with mock.patch.object(digest, "SECTION_MIN", {"tech news": 4}):
+                page = digest.render(rows, 50, "2026-12-12-1000", ["Vulnerabilities", "Tech News"], 1,
+                                     datetime.now(digest.TZ))[0]
+            with mock.patch.object(digest, "SECTION_MIN", {}):
+                none = digest.render(rows, 50, "2026-12-12-1000", ["Vulnerabilities", "Tech News"], 1,
+                                     datetime.now(digest.TZ))[0]
+        self.assertEqual(page.count('class="kicker">Tech News'), 4)
+        self.assertEqual(page.count("class=\"story\"") + page.count("class=\"lead\""), 10)  # the cap still holds
+        self.assertEqual(none.count('class="kicker">Tech News'), 0)
+
+    def test_section_min_setting_parses_and_ignores_junk(self):
+        self.assertEqual(digest.parse_section_min("Tech News:4, Homelab:2,bad,:3,x:y"),
+                         {"tech news": 4, "homelab": 2})
+
 
 # ---------------------------------------------------------------- model call
 

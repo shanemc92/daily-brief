@@ -36,6 +36,8 @@ https://hackaday.com/feed/
 https://www.wired.com/feed/rss
 https://feeds.arstechnica.com/arstechnica/index
 https://www.raspberrypi.org/feed/
+https://www.theverge.com/rss/index.xml
+https://feeds.bbci.co.uk/news/technology/rss.xml
 
 # Homelab (examples)
 https://selfh.st/rss/
