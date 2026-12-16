@@ -6,6 +6,7 @@
 It is what docs/screenshot.png shows: open the file in a browser at about 1200 px wide and
 screenshot the page. Every outlet, product and headline here is invented.
 """
+import base64
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -18,9 +19,10 @@ NOW = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc)
 EX = "https://example.com/"
 
 
-def row(n, ago_h, source, section, title, summary, score, kind="news", also=()):
+def row(n, ago_h, source, section, title, summary, score, kind="news", also=(), critical=False, priority=False):
     return dict(id=str(n), title=title, link=f"{EX}story-{n}", source=source, section=section, score=score,
                 kind=kind, summary=summary, published=(NOW - timedelta(hours=ago_h)).isoformat(),
+                critical=critical, priority=priority,
                 also=[dict(source=s, link=f"{EX}story-{n}-{i}", title=t) for i, (s, t) in enumerate(also)],
                 n_sources=1 + len(also))
 
@@ -35,7 +37,7 @@ ROWS = [
         "admin accounts or unexpected outbound connections from the device.", 5,
         also=[("Sample Daily", "Acme VPN zero-day hits thousands of gateways"),
               ("The Demo Register", "Acme patches VPN hole already under attack"),
-              ("Mock Advisory Centre", "Advisory: Acme VPN remote code execution")]),
+              ("Mock Advisory Centre", "Advisory: Acme VPN remote code execution")], critical=True, priority=True),
     row(2, 5, "Sample Daily", "Security News",
         "Ransomware crew leaks stolen files from a regional hospital group",
         "The Northwind Health group confirmed a breach and says emergency services are running on paper while systems "
@@ -59,18 +61,33 @@ ROWS = [
         "A three billion parameter model answered most test prompts in under two seconds on a four-core CPU.", 2),
     row(10, 16, "Example Security Weekly", "Homelab", "Reverse proxy 4.0 release candidate drops legacy config format",
         "Migration tooling ships alongside the release candidate.", 2),
-    row(11, 8, "Example Hacks", "Homelab", "Build a silent Raspberry Pi backup server from spare parts",
-        "A parts list, a three-step setup and a script that wakes the box only when it is needed.", 4, kind="howto"),
-    row(12, 11, "Example Hacks", "Tech News", "Restoring a dead handheld console with a hot air station",
-        "A patient walk-through of lifting a failed chip and reflowing the replacement.", 3, kind="howto"),
+    row(11, 8, "Example Admin Blog", "Homelab", "How to harden SSH on a Raspberry Pi backup server",
+        "Disable password logins, enable key-only access and limit which accounts may connect, in four settings.", 4,
+        kind="tip"),
+    row(12, 11, "Example Admin Blog", "Microsoft and Cloud", "New setting lets admins require passkeys for sign-in",
+        "Now available in the admin centre: enable the policy per group and check the sign-in report afterwards.", 3,
+        kind="tip"),
 ]
 
-HIGHLIGHTS = [dict(source="xkcd", title="A comic about restoring from backups", link=EX + "comic")]
+HIGHLIGHTS = [
+    dict(source="Darknet Diaries", title="185: The Sample Heist", link=EX + "podcast-1",
+         published=(NOW - timedelta(hours=20)).isoformat()),
+    dict(source="Risky Business Features", title="A conversation about patching edge devices", link=EX + "podcast-2",
+         published=(NOW - timedelta(hours=30)).isoformat()),
+]
+
+
+def comic():
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "sample_comic.png"), "rb") as f:
+        src = "data:image/png;base64," + base64.b64encode(f.read()).decode()
+    return dict(title="Read the advisory", link=EX + "comic", alt="Two stick figures", src=src,
+                hover="Sample comic, drawn for this README. A real feed supplies its own title and hover text.")
 
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "sample.html"
     sections = ["Vulnerabilities", "Security News", "Microsoft and Cloud", "Tech News", "Homelab"]
-    page, count, lead = digest.render(ROWS, 187, "2026-12-12-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS)
+    page, count, lead = digest.render(ROWS, 187, "2026-12-12-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS, comic())
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"wrote {out}: {count} stories, lead: {lead}")

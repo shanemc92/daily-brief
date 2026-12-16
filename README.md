@@ -30,8 +30,8 @@ Dockge: create a stack, paste `compose.yaml` and `.env`, and put your config fol
 | File | Purpose |
 |---|---|
 | `feeds.txt` | One feed URL per line, `#` comments |
-| `interests.md` | `## Heading` sections tell the model what you want, `## Ignore` lists headline keywords to drop |
-| `highlights.txt` | Optional watchlist, `URL \| Label`. New items show in a banner at the top, bypassing the model and the story cap |
+| `interests.md` | `## Heading` sections tell the model what you want. `## Ignore` lists headline keywords to drop. `## Priority` lists keywords (product names, malware families) that lift a story in the ranking |
+| `highlights.txt` | Optional watchlist, `URL \| Label`, for podcasts and the like. Every new item is listed at the top, one per line, bypassing the model and the story cap. The URL must be a feed, not a web page |
 
 Starting points are in `examples/` (`general` and `security`). All three files are re-read on every run. The `.gitignore` excludes `config/`, `data/`, `reports/` and `.env`, so your own settings never get committed.
 
@@ -48,13 +48,15 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `MODEL` | `qwen2.5:3b` | Any Ollama model that supports structured output |
 | `WINDOW_HOURS` | `24` | Ignore items older than this. Raise it (48) if you might miss a run |
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
-| `SECTION_MIN` | `Tech News:4` | Least stories to show per section, e.g. `Tech News:4,Homelab:2`. Empty = off. See below |
+| `SECTION_SHARE` | empty | Percent of `MAX_STORIES` per section, e.g. `Security News:40,Vulnerabilities:30,Tech News:20`. See below |
+| `PRIORITY_BOOST` | `2` | Rank bonus for stories that mention a keyword from `## Priority` in `interests.md` |
+| `COMIC_FEED` | empty | Feed whose newest picture entry is embedded at the bottom, e.g. `https://xkcd.com/atom.xml` |
 | `MIN_SCORE` | `2` | Model score 1-5, items below are hidden |
 | `PAPER_NAME` | `The Daily Brief` | Masthead |
 | `DEDUPE_THRESHOLD` | `0.35` | Story similarity needed to merge two items (0-1). Lower merges more |
 | `COVERAGE_BOOST` | `0.5` | Rank bonus per extra outlet on the same story (max 3 extra). `0` disables |
 | `REPEAT_MARGIN` | `0.10` | Extra similarity needed to match a story already published in an earlier edition |
-| `MAX_TIPS` / `TIP_SOURCES` | `2` / `hackaday` | Tips-of-the-day section, see below |
+| `MAX_TIPS` | `2` | Most items in "Tips of the day", see below |
 | `HIGHLIGHT_DAYS` | `7` | Ignore watchlist items older than this |
 | `S3_BUCKET` | empty | Also upload each report to this S3 bucket, always to one object (see below). Empty = off |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | Credentials for the bucket. Keep them in `.env` |
@@ -120,11 +122,31 @@ Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no s
 
 ## Tips of the day
 
-How-to pieces and anything from a `TIP_SOURCES` feed (default `hackaday`, comma-separated, matched against feed name or URL) are lifted out of the ranking. The best `MAX_TIPS` (default 2) go in a "Tips of the day" section at the bottom. Extra how-tos stay at the bottom of the ranked list. Tips must still pass your interests and minimum score.
+A story only becomes a tip when the model calls it a tip (a practical tip, a new feature explained, or configuration or hardening advice you can apply today, not news or a hobby project) **and** its headline or summary reads like one (how to, harden, configure, enable, best practice, now available...). The best `MAX_TIPS` (default 2) go in a "Tips of the day" section at the bottom. If nothing qualifies there is no tips section, rather than filling it with news. Tip-heavy feeds such as vendor admin blogs and the SANS ISC diary give it more to choose from.
 
-## Keeping quiet sections visible
+## Balancing sections
 
-Ranking is by score across all sections, so a busy section such as security can fill the whole edition. `SECTION_MIN` sets a floor per section: `Tech News:4` means that when at least four "Tech News" stories passed your interests and minimum score, four appear, even if they rank below the cut. They replace the lowest-ranked stories from other sections, so `MAX_STORIES` still holds. The names are the `## Headings` in your `interests.md` (case does not matter); a name that matches nothing does nothing. The security example already has a "Tech News" section; add similar feeds (see the Tech part of `examples/security/feeds.txt`) so there is something to pick from.
+Ranking is by score across all sections, so a busy section such as security can fill the whole edition. `SECTION_SHARE` gives each section a percentage of the `MAX_STORIES` slots. With 30 stories, `Security News:40,Vulnerabilities:30,Tech News:20` means 12, 9 and 6 slots, and the remaining 3 go to the best of every other section. A section that cannot fill its slots hands them to the best stories left over, so you never get an empty slot. Names are the `## Headings` in your `interests.md` (case does not matter).
+
+## Exploited remote code execution
+
+When a story reports an RCE-type flaw (remote code execution, command injection, web shell) that is being exploited (in the wild, zero-day, KEV, actively), and says "unauthenticated" or the model agrees that it needs no login, it is marked **Exploited RCE**, always makes the cut, always goes first, bypasses the minimum score, and the ntfy message goes out at high priority with a rotating-light tag. If there are several, they take the top slots in rank order. The wording check is deliberately strict: a vague "exploited flaw" or an unexploited RCE advisory is not promoted by the model alone.
+
+## Priority keywords
+
+Put product names, malware families and the like under `## Priority` in `interests.md`, one per bullet. A story that mentions one as a whole word or phrase gets `PRIORITY_BOOST` (default +2) added to its rank, so your edge devices (FortiGate, Palo Alto, Cisco ASA, NetScaler...) float up without being forced past everything else.
+
+## Comic
+
+Set `COMIC_FEED` (for example `https://xkcd.com/atom.xml`) and each report ends with the newest entry of that feed that has a picture. The picture is downloaded by the container and embedded in the report, so opening it makes no request to the comic's site. Only pictures hosted by the same site as the feed are fetched (max 2 MB, PNG/JPEG/GIF), store promotions are skipped, and a failure just leaves the comic out.
+
+## Rebuilding a past day
+
+```
+docker exec daily-brief python /app/digest.py --date 2026-12-14
+```
+
+Builds a report from what the feeds still hold for that local day (most feeds only keep their newest few dozen entries, so only the last few days work). Everything is judged from scratch in a throwaway database: nothing is marked as seen, so the normal editions are unaffected, and there is no upload or notification. The file is saved as `brief-2026-12-14-backfill.html` next to the other reports. It uses your current interests, so it is also a way to preview a tuning change on real stories.
 
 ## Notes
 

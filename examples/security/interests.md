@@ -18,6 +18,15 @@ General technology news: major hardware and software releases, operating systems
 ## Homelab
 Self-hosted software, Docker, Traefik, reverse proxies, home networking, backups, Linux server tooling, Raspberry Pi projects, new releases of popular self-hosted apps.
 
+## Priority
+Optional. Keywords, one per bullet. A story that mentions one in its headline or summary is ranked higher
+(PRIORITY_BOOST, default +2). Whole words and phrases only. Good for the products you run.
+- fortigate
+- pan-os
+- cisco asa
+- netscaler
+- web shell
+
 ## Ignore
 Keywords, one per bullet. Matched case-insensitively against the headline only. A match is dropped without asking the model.
 - sponsored

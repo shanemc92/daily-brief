@@ -8,6 +8,11 @@ https://community.ui.com/rss/releases/Security/f3f45fa2-1784-4594-b48d-28baf317b
 https://www.cisecurity.org/feed/advisories
 https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml
 
+# Edge-device vendor advisories
+https://filestore.fortinet.com/fortiguard/rss/ir.xml
+https://security.paloaltonetworks.com/rss.xml
+https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml
+
 # Security
 https://labs.watchtowr.com/rss/
 https://www.greynoise.io/blog/rss.xml
@@ -29,6 +34,8 @@ https://www.microsoft.com/en-us/security/blog/feed/
 https://securelist.com/feed/
 https://grahamcluley.com/feed/
 https://www.bleepingcomputer.com/feed/
+https://isc.sans.edu/rssfeed.xml
+https://therecord.media/feed
 
 # Tech
 https://www.404media.co/rss/
