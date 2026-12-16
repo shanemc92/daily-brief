@@ -26,10 +26,10 @@ import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from string import Template
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 import feedparser
@@ -69,8 +69,14 @@ S3_PUBLIC_URL = os.environ.get("S3_PUBLIC_URL", "").rstrip("/")  # where the obj
 THRESHOLD = float(os.environ.get("DEDUPE_THRESHOLD", "0.35"))
 BOOST = float(os.environ.get("COVERAGE_BOOST", "0.5"))
 OLD_EXTRA = float(os.environ.get("REPEAT_MARGIN", "0.10"))
+FEED_ALERTS = os.environ.get("FEED_ALERTS", "1") != "0"                    # ntfy when a feed starts failing / is back
+FEED_ALERT_AFTER = max(1, int(os.environ.get("FEED_ALERT_AFTER", "1")))   # failed runs in a row before the first alert
 HIGHLIGHT_DAYS = int(os.environ.get("HIGHLIGHT_DAYS", "7"))
 MAX_TIPS = int(os.environ.get("MAX_TIPS", "2"))
+LIGHT_RELIEF = os.environ.get("LIGHT_RELIEF", "1") != "0"   # a joke and a brainteaser at the bottom
+JOKE_URL = os.environ.get("JOKE_URL", "").strip()            # a day's joke page, YYYY-MM-DD stands for the date; empty = built-in jokes
+WORD_URL = os.environ.get("WORD_URL", "").strip()            # e.g. https://www.dictionary.com/word-of-the-day; empty = no word of the day
+PUZZLE_URL = os.environ.get("PUZZLE_URL", "").strip()        # daily puzzle page of dailybrainchallenge.org; empty = built-in
 COMIC_FEED = os.environ.get("COMIC_FEED", "").strip()      # e.g. https://xkcd.com/atom.xml, empty = no comic
 PRIORITY_BOOST = float(os.environ.get("PRIORITY_BOOST", "2"))  # rank bonus for a story that mentions a "## Priority" keyword
 MAX_STORIES = int(os.environ.get("MAX_STORIES", "30"))
@@ -94,7 +100,8 @@ CRITICAL_BONUS = 100.0   # an exploited remote-code-execution story always outra
 NUM_THREAD = int(os.environ.get("NUM_THREAD", "2"))
 NUM_CTX = int(os.environ.get("NUM_CTX", "2048"))
 KEEP_ALIVE = os.environ.get("KEEP_ALIVE", "1m")
-MAX_BYTES = 5 * 1024 * 1024
+MB = 1024 * 1024
+MAX_BYTES = 5 * MB
 FETCH_DEADLINE = 45        # seconds for one whole feed download (timeout= alone only limits each read)
 FETCH_WORKERS = 8          # feeds downloaded at the same time
 UA = "daily-brief/1.1 (+personal RSS digest)"
@@ -272,12 +279,18 @@ def open_db(memory=False):
             id TEXT PRIMARY KEY, edition TEXT, section TEXT, score INTEGER,
             title TEXT, link TEXT, source TEXT, published TEXT, summary TEXT)"""
     )
+    db.execute(  # no URLs here (they can carry tokens): a hash of the URL and a token-free label
+        """CREATE TABLE IF NOT EXISTS feed_health(
+            key TEXT PRIMARY KEY, label TEXT, fails INTEGER, alerted INTEGER, error TEXT, last TEXT)"""
+    )
     cols = {r[1] for r in db.execute("PRAGMA table_info(items)")}
     if "edition" not in cols:  # v1 database: one report per day
         db.execute("ALTER TABLE items ADD COLUMN edition TEXT")
         db.execute("UPDATE items SET edition = report_date")
     cutoff = (datetime.now(TZ) - timedelta(days=30)).date().isoformat()
     db.execute("DELETE FROM items WHERE substr(edition,1,10) < ?", (cutoff,))
+    db.execute("DELETE FROM feed_health WHERE substr(last,1,10) < ?",  # a feed dropped from feeds.txt while failing
+               ((datetime.now(TZ) - timedelta(days=90)).date().isoformat(),))
     db.commit()
     return db
 
@@ -341,13 +354,19 @@ MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (
 COMIC_MAX = 2 * 1024 * 1024
 
 
-def get_comic():
+def get_comic(health=None):
     """Latest entry of COMIC_FEED that has a picture, as {title, link, alt, hover, src} with the picture embedded
     as a data: URI (so the report itself makes no external request). Never raises: no comic is not an error."""
     if not COMIC_FEED:
         return None
     try:
         feed = fetch(COMIC_FEED)
+    except Exception as e:
+        log(f"comic skipped: {why(e)}")
+        health and health.seen(COMIC_FEED, why(e))
+        return None
+    health and health.seen(COMIC_FEED)
+    try:
         host = (urlparse(COMIC_FEED).hostname or "").lower()
         root = host[4:] if host.startswith("www.") else host
         for e in feed.entries[:10]:
@@ -389,7 +408,53 @@ def fetch_all(urls):
         pool.shutdown(wait=False, cancel_futures=True)  # on a stop request, do not wait for slow servers
 
 
-def collect(feeds, db, edition, span=None):
+class FeedHealth:
+    """Which feeds failed on how many runs in a row. It lives in the run's own transaction (table feed_health), so a run
+    that fails leaves no trace, and it tells ntfy once when a feed starts failing and once when it is back, not on
+    every run of a feed that stays broken."""
+
+    def __init__(self, db):
+        self.db, self.failed, self.recovered = db, [], []
+
+    def seen(self, url, error=None, label=""):
+        """Record one feed's outcome for this run: error is None when it loaded, else a short description."""
+        key = hashlib.sha1(url.encode()).hexdigest()
+        label = label or safe_url(url)
+        row = self.db.execute("SELECT fails, alerted FROM feed_health WHERE key=?", (key,)).fetchone()
+        if error is None:
+            if row:
+                if row["alerted"]:
+                    self.recovered.append(label)
+                self.db.execute("DELETE FROM feed_health WHERE key=?", (key,))
+            return
+        fails = (row["fails"] if row else 0) + 1
+        alerted = bool(row and row["alerted"])
+        if fails >= FEED_ALERT_AFTER and not alerted:
+            alerted = True
+            self.failed.append((label, error))
+        self.db.execute("INSERT OR REPLACE INTO feed_health(key,label,fails,alerted,error,last) VALUES (?,?,?,?,?,?)",
+                        (key, label, fails, int(alerted), error, datetime.now(timezone.utc).isoformat()))
+
+    def alert(self):
+        """One ntfy message for the feeds that started failing or came back this run. Never raises."""
+        if not FEED_ALERTS or not (self.failed or self.recovered):
+            return
+
+        def block(head, lines):
+            more = [f"...and {len(lines) - 8} more"] if len(lines) > 8 else []
+            return head + "\n" + "\n".join(["- " + re.sub(r"^https?://", "", x) for x in lines[:8]] + more)
+        parts = []
+        if self.failed:
+            parts.append(block(f"Not loading ({len(self.failed)}):", [f"{label}: {err}" for label, err in self.failed]))
+        if self.recovered:
+            parts.append(block(f"Working again ({len(self.recovered)}):", self.recovered))
+        title = (f"{PAPER}: {len(self.failed)} feed{'s' * (len(self.failed) != 1)} failing" if self.failed
+                 else f"{PAPER}: feeds working again")
+        notify(title, "\n\n".join(parts), priority=3 if self.failed else 2,
+               tags=["warning"] if self.failed else ["white_check_mark"])
+
+
+def collect(feeds, db, edition, span=None, health=None):
     """Return new, in-window items (one per link). Ignore-keyword hits are recorded and dropped here.
     span=(start, end) replaces the usual 'last WINDOW_HOURS' with one past day."""
     now = datetime.now(timezone.utc)
@@ -399,10 +464,13 @@ def collect(feeds, db, edition, span=None):
     for url, parsed, err in fetch_all(feeds):
         if err:
             log(f"feed failed: {safe_url(url)} ({why(err)})")
+            health and health.seen(url, why(err))
             continue
         if not parsed.entries:
             log(f"feed empty or unparsable: {safe_url(url)}")
+            health and health.seen(url, "empty or unparsable")
             continue
+        health and health.seen(url)
         ok += 1
         source = clean(parsed.feed.get("title", ""), 60) or urlparse(url).hostname
         for e in parsed.entries[:PER_FEED]:
@@ -448,20 +516,23 @@ def load_highlights(path):
     return out
 
 
-def collect_highlights(db, edition, watch, span=None):
+def collect_highlights(db, edition, watch, span=None, health=None):
     """New items from watchlist feeds, newest first. Recorded as seen so they show once."""
     known = {r[0] for r in db.execute("SELECT id FROM items")}
     oldest = span[0] if span else datetime.now(timezone.utc) - timedelta(days=HIGHLIGHT_DAYS)
     found = []
     labels = dict(watch)
     for url, parsed, err in fetch_all([u for u, _ in watch]):
+        label = labels[url]
         if err:
             log(f"watchlist feed failed: {safe_url(url)} ({why(err)})")
+            health and health.seen(url, why(err), label or "")
             continue
         if not parsed.entries:
             log(f"watchlist feed empty or unparsable (is it a feed URL, not a web page?): {safe_url(url)}")
+            health and health.seen(url, "empty or unparsable (a web page, not a feed?)", label or "")
             continue
-        label = labels[url]
+        health and health.seen(url, None, label or "")
         name = label or clean(parsed.feed.get("title", ""), 60) or urlparse(url).hostname
         for e in parsed.entries[:5]:
             link, title = (e.get("link") or "").strip(), clean(e.get("title", ""), 200)
@@ -476,6 +547,353 @@ def collect_highlights(db, edition, watch, span=None):
             known.add(iid)  # the same article listed by two watchlist feeds shows once
             found.append(item)
     return sorted(found, key=lambda i: i["published"], reverse=True)
+
+
+# ---------- light relief: a joke and a brainteaser ----------
+
+# "setup | punchline" and "question | answer". Your own lists, if present in the config folder as jokes.txt and
+# brainteasers.txt (same format, # comments), replace these. One of each is picked per calendar day, stepping
+# through the list in order, so the morning and evening editions agree and nothing repeats until the list is used up.
+JOKES = [
+    "Why do programmers prefer dark mode? | Because light attracts bugs.",
+    "Why did the phishing email feel so confident? | It had a great hook.",
+    "There are 10 kinds of people in the world. | Those who understand binary and those who don't.",
+    "A SQL query walks into a bar, sees two tables and asks: | \"Can I join you?\"",
+    "Why do Java developers wear glasses? | Because they don't C#.",
+    "Why did the password go to therapy? | Too many people kept reusing it.",
+    "How does a sysadmin keep calm? | By turning it off and on again.",
+    "Why was the server so tired? | It had been up for 400 days.",
+    "Why was the router invited to every party? | It was great at connecting people.",
+    "I'd tell you a UDP joke... | but you might not get it.",
+    "I'd tell you a TCP joke... | but I'd have to keep repeating it until you acknowledged it.",
+    "What's a hacker's favourite season? | Phishing season.",
+    "Why did the developer go broke? | He used up all his cache.",
+    "How do you comfort a JavaScript bug? | You console it.",
+    "What did the unpatched server say to the attacker? | \"Come on in, the door's open.\"",
+    "Why don't programmers like nature? | Too many bugs.",
+    "Why do bees have sticky hair? | Because they use honeycombs.",
+    "What do you call eight hobbits? | A hobbyte.",
+    "What did the router say to the doctor? | \"It hurts when IP.\"",
+    "Why was the computer cold? | It left its Windows open.",
+    "Why did the function and the variable break up? | Too many arguments.",
+    "What's the object-oriented way to become wealthy? | Inheritance.",
+    "How do you know a sysadmin has had a good day? | Nobody mentioned them.",
+    "Why do cats make terrible sysadmins? | They keep knocking things off the network.",
+    "I changed my password to \"incorrect\". | Now whenever I forget it, the computer tells me: \"Your password is incorrect.\"",
+    "Why did the scarecrow win an award? | He was outstanding in his field.",
+    "Why was the cookie so sad? | Everyone kept clearing it out.",
+    "I told my computer I needed a break. | It showed me a blue screen.",
+    "What's a pirate's favourite programming language? | You'd think R, but it's the C.",
+    "Why did the firewall get invited to the party? | It knew exactly who to let in.",
+]
+
+BRAINTEASERS = [
+    "A farmer has 17 sheep. All but 9 run away. How many are left? | 9. \"All but 9\" means nine stayed.",
+    "I have keys but open no locks, space but no room, and you can enter but not go outside. What am I? | A keyboard.",
+    "A bat and a ball cost £1.10 together. The bat costs £1 more than the ball. How much is the ball? | 5p. "
+    "(Not 10p: then the bat would be £1.10 and the pair £1.20.)",
+    "If 5 machines take 5 minutes to make 5 widgets, how long do 100 machines take to make 100 widgets? | "
+    "5 minutes. Each machine makes one widget in 5 minutes.",
+    "A patch of lily pads doubles in size every day and covers the whole lake on day 48. On which day was half "
+    "the lake covered? | Day 47.",
+    "You overtake the person in second place in a race. What position are you in now? | Second.",
+    "What word becomes shorter when you add two letters to it? | \"Short\" (it becomes \"shorter\").",
+    "Two fathers and two sons go fishing and each catches one fish, yet only three fish are caught. How? | "
+    "There are only three people: a grandfather, his son and his grandson.",
+    "I speak without a mouth and hear without ears. I have no body, but I come alive with the wind. What am I? | An echo.",
+    "A man pushes his car to a hotel and tells the owner he is bankrupt. Why? | He is playing Monopoly.",
+    "Three switches outside a closed room control one bulb inside. You may flip the switches as you like, "
+    "but you can enter the room only once. How do you find the right switch? | Turn switch 1 on for a few minutes, "
+    "then off. Turn switch 2 on and go in. Lit bulb: switch 2. Unlit but warm: switch 1. Unlit and cold: switch 3.",
+    "Which is heavier, a kilogram of feathers or a kilogram of steel? | Neither. Both weigh a kilogram.",
+    "What comes next: 1, 11, 21, 1211, 111221, ...? | 312211. Each term describes the one before: "
+    "111221 is three 1s, two 2s, one 1.",
+    "How can you drop a raw egg onto a concrete floor without cracking it? | Concrete is very hard to crack. "
+    "The egg will be fine; the floor won't.",
+    "A clock takes 5 seconds to strike six. How long does it take to strike twelve? | 11 seconds. Six strikes have "
+    "5 gaps of one second, twelve strikes have 11.",
+    "Using only addition, how can you make 1000 from eight eights? | 888 + 88 + 8 + 8 + 8 = 1000.",
+    "Mary's father has five daughters: Nana, Nene, Nini and Nono. What is the fifth one called? | Mary.",
+    "Which month has 28 days? | All of them.",
+    "You pick one of three doors; one hides a car, two hide goats. The host, who knows where the car is, opens "
+    "another door to show a goat and offers you a swap. Should you swap? | Yes. Swapping wins two times in three; "
+    "sticking wins one in three.",
+    "Two ropes each burn for exactly an hour, but unevenly. How do you time 45 minutes? | Light rope A at both ends "
+    "and rope B at one end. When A burns out (30 minutes), light B's other end. B is gone 15 minutes later.",
+    "You have a 3-litre jug, a 5-litre jug and plenty of water. How do you measure exactly 4 litres? | Fill the 5, "
+    "pour into the 3 (2 left in the 5), empty the 3, pour the 2 into it, refill the 5 and top up the 3 (it needs 1). "
+    "4 litres remain in the 5.",
+    "Looking at a portrait, a man says: \"Brothers and sisters I have none, but that man's father is my father's "
+    "son.\" Who is in the portrait? | His son.",
+    "What comes once in a minute, twice in a moment, but never in a thousand years? | The letter M.",
+    "The more you take, the more you leave behind. What are they? | Footsteps.",
+    "I have cities but no houses, mountains but no trees, water but no fish. What am I? | A map.",
+    "How many times can you subtract 10 from 100? | Once. After that you are subtracting from 90.",
+    "A doctor gives you three pills and says to take one every half hour. How long do they last? | One hour: "
+    "one now, one at 30 minutes, one at 60.",
+    "A snail climbs 3 m up a 10 m wall each day and slips back 2 m each night. On which day does it reach the top? | "
+    "Day 8. After 7 days it is at 7 m, and on day 8 it climbs the last 3 m before it can slip.",
+    "What has a head and a tail but no body? | A coin.",
+    "What gets wetter the more it dries? | A towel.",
+    "What can travel around the world while staying in a corner? | A stamp.",
+]
+
+
+def load_pairs(path, builtin):
+    """'left | right' lines from path (replacing the built-in list when it has any); a bad line is skipped."""
+    if not os.path.isfile(path):
+        return builtin
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "|" in line:
+                a, _, b = line.partition("|")
+                if a.strip() and b.strip():
+                    out.append(f"{a.strip()} | {b.strip()}")
+    return out or builtin
+
+
+MONTHS = "January February March April May June July August September October November December".split()
+
+
+def same_site(url, base):
+    a, b = urlparse(url), urlparse(base)
+    return a.scheme == b.scheme == "https" and a.hostname == b.hostname
+
+
+class _JokePage(HTMLParser):
+    """A day's joke page: <article class="joke-page"> holding <h2 class="joke-title"><a href> and a
+    <div class="body"> of <p>s, the punchline's one marked class="pl"."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.article = self.title = self.body = False
+        self.href, self.paras, self.cur, self.divs = "", [], None, 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = (a.get("class") or "").split()
+        if tag == "article" and "joke-page" in cls:
+            self.article = True
+        elif not self.article:
+            return
+        elif tag == "h2" and "joke-title" in cls:
+            self.title = True
+        elif tag == "a" and self.title and not self.href:
+            self.href = a.get("href") or ""
+        elif tag == "div" and self.body:
+            self.divs += 1
+        elif tag == "div" and "body" in cls:
+            self.body = True
+        elif tag == "p" and self.body:
+            self.cur = ["", "pl" in cls]
+        elif tag == "br" and self.cur is not None:
+            self.cur[0] += " "
+
+    def handle_endtag(self, tag):
+        if tag == "article":
+            self.article = False
+        elif tag == "h2":
+            self.title = False
+        elif tag == "p" and self.cur is not None:
+            text = " ".join(self.cur[0].split())
+            if text:
+                self.paras.append((text, self.cur[1]))
+            self.cur = None
+        elif tag == "div" and self.body:
+            if self.divs:
+                self.divs -= 1
+            else:
+                self.body = False
+
+    def handle_data(self, data):
+        if self.cur is not None:
+            self.cur[0] += data
+
+
+def get_joke(day):
+    """The joke for `day`, scraped from the page JOKE_URL names (YYYY-MM-DD stands for the date): a dict with setup (lines),
+    punch, link and source. None when unset, not published yet, not that day's page, too long, or on any error."""
+    if not (JOKE_URL and LIGHT_RELIEF):
+        return None
+    url = JOKE_URL.replace("YYYY-MM-DD", day.isoformat())
+    try:
+        page = download(url, 2 * MB, "joke page").decode("utf-8", "replace")
+        title = re.search(r"(?is)<title[^>]*>(.*?)</title>", page)
+        if not title or f"{MONTHS[day.month - 1]} {day.day}, {day.year}" not in html.unescape(title.group(1)):
+            raise FeedError("the page is not for that day")      # e.g. a redirect to the latest joke
+        p = _JokePage()
+        p.feed(page)
+        texts = [t for t, _ in p.paras]
+        if not texts:
+            raise FeedError("no joke found on the page")
+        pl = next((i for i, (_, flag) in enumerate(p.paras) if flag), 0)
+        cut = pl or len(texts) - 1                                # no marked punchline: the last paragraph
+        setup, punch = "\n".join(texts[:cut]), "\n".join(texts[cut:])
+        if len(setup) + len(punch) > 1800:
+            raise FeedError("joke too long")
+        link = urljoin(url, p.href) if p.href else url
+        return {"setup": setup, "punch": punch, "link": link if same_site(link, url) else url,
+                "source": (urlparse(url).hostname or "").removeprefix("www.")}
+    except Exception as e:
+        log(f"joke page skipped: {why(e)}")
+    return None
+
+
+class _WordPage(HTMLParser):
+    """The word-of-the-day page: one <div class="wotd-entry-wrapper"> per day, newest first, each holding a date, a
+    headword link, pronunciation, part of speech, definition, an explanation paragraph and an example."""
+    FIELDS = {"wotd-entry-date": "date", "wotd-entry-headword": "word", "wotd-entry-phonetics": "pron",
+              "wotd-entry-pos": "pos", "wotd-entry-definition": "definition", "wotd-entry-example": "example"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.entries, self.cap, self.expl = [], None, False      # cap = [field, tag, same-tag nesting depth]
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = (a.get("class") or "").split()
+        if self.cap:
+            if tag == self.cap[1]:
+                self.cap[2] += 1
+            return
+        if "wotd-entry-wrapper" in cls:
+            self.entries.append({"href": ""})
+            self.expl = False
+        elif not self.entries:
+            return
+        elif "wotd-entry-explanation-section" in cls:
+            self.expl = True
+        elif tag == "p" and self.expl:
+            self.expl, self.cap = False, ["explanation", "p", 0]
+        else:
+            for c in cls:
+                if c in self.FIELDS:
+                    self.cap = [self.FIELDS[c], tag, 0]
+                    if c == "wotd-entry-headword":
+                        self.entries[-1]["href"] = a.get("href") or ""
+                    break
+        if self.cap:
+            self.entries[-1].setdefault(self.cap[0], "")
+
+    def handle_endtag(self, tag):
+        if self.cap and tag == self.cap[1]:
+            if self.cap[2]:
+                self.cap[2] -= 1
+            else:
+                self.cap = None
+
+    def handle_data(self, data):
+        if self.cap:
+            self.entries[-1][self.cap[0]] += data
+
+
+def get_word(day):
+    """The word of the day for `day` from the page WORD_URL names (newest entry dated `day` or up to 2 days before it,
+    since the site's day starts in the US): a dict with word, pron, pos, definition, example, explanation, link and
+    source. None when unset, no such entry, incomplete or on any error."""
+    if not (WORD_URL and LIGHT_RELIEF):
+        return None
+    try:
+        page = download(WORD_URL, 2 * MB, "word page").decode("utf-8", "replace")
+        p = _WordPage()
+        p.feed(page)
+        best = None
+        for e in p.entries:
+            m = re.fullmatch(r"([A-Za-z]+) (\d{1,2}), (\d{4})", " ".join(e.get("date", "").split()))
+            if not m or m.group(1) not in MONTHS:
+                continue
+            try:
+                when = date(int(m.group(3)), MONTHS.index(m.group(1)) + 1, int(m.group(2)))
+            except ValueError:
+                continue
+            if day - timedelta(days=2) <= when <= day and (best is None or when > best[0]):
+                best = (when, e)
+        if not best:
+            raise FeedError("no word for that day on the page")
+        e = {k: " ".join(v.split()) for k, v in best[1].items()}
+        if not (e.get("word") and e.get("definition")) or len(e["definition"]) > 400 or len(e.get("example", "")) > 400:
+            raise FeedError("word entry incomplete or too long")
+        link = urljoin(WORD_URL, e["href"]) if e.get("href") else WORD_URL
+        return {"word": e["word"], "pron": e.get("pron", ""), "pos": e.get("pos", ""), "definition": e["definition"],
+                "example": e.get("example", ""), "explanation": e.get("explanation", "") if len(e.get("explanation", "")) <= 900 else "",
+                "link": link if same_site(link, WORD_URL) else WORD_URL,
+                "source": (urlparse(WORD_URL).hostname or "").removeprefix("www.")}
+    except Exception as e:
+        log(f"word page skipped: {why(e)}")
+    return None
+
+
+JS_STR = r"`((?:[^`\\]|\\.)*)`"
+
+
+def js_text(raw):
+    """A JavaScript template-literal body -> text."""
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), raw, flags=re.S)
+
+
+def parse_puzzles(js):
+    """The puzzle list in the site's data script: one dict (slug, title, question, options, answer, solution)
+    per {id:N,slug:`...`,...} object, in the script's order. Entries missing a title, prompt or answer are dropped."""
+    out = []
+    starts = [m.start() for m in re.finditer(r"\{id:\d+,slug:`", js)]
+    for a, b in zip(starts, starts[1:] + [len(js)]):
+        chunk = js[a:b]
+
+        def one(name):
+            m = re.search(r"[,{]" + name + ":" + JS_STR, chunk, re.S)
+            return js_text(m.group(1)) if m else ""
+
+        def many(name):
+            m = re.search(r"[,{]" + name + r":\[((?:[\s,]*" + JS_STR + r")*[\s,]*)\]", chunk, re.S)
+            return [js_text(x) for x in re.findall(JS_STR, m.group(1), re.S)] if m else []
+
+        e = {"slug": one("slug"), "title": one("title"), "question": one("prompt"), "answer": one("answer"),
+             "options": many("options"), "solution": many("solution") or [x for x in [one("solution")] if x]}
+        if e["title"] and e["question"] and e["answer"]:
+            out.append(e)
+    return out
+
+
+def get_puzzle(day):
+    """The brainteaser for `day`: the page PUZZLE_URL names is a script-driven page whose HTML is a cached copy
+    without the answer, so read the puzzle list from the data script it loads and pick the way the site does
+    (days since 1970-01-01 modulo the list length). A dict with title, question, options, answer, solution, link
+    and source; None when unset or on any error."""
+    if not (PUZZLE_URL and LIGHT_RELIEF):
+        return None
+    try:
+        page = download(PUZZLE_URL, 2 * MB, "puzzle page").decode("utf-8", "replace")
+        m = re.search(r"[\"'](/assets/dailyPuzzles-[\w.-]+\.js)[\"']", page)
+        if not m:
+            raise FeedError("puzzle data script not found on the page")
+        puzzles = parse_puzzles(download(urljoin(PUZZLE_URL, m.group(1)), 2 * MB, "puzzle data").decode("utf-8", "replace"))
+        if len(puzzles) < 5:
+            raise FeedError(f"only {len(puzzles)} puzzles found in the data script")
+        p = puzzles[(day - date(1970, 1, 1)).days % len(puzzles)]
+        if (len(p["question"]) > 900 or sum(map(len, p["solution"])) > 1800 or len(p["options"]) > 8
+                or any(len(o) > 160 for o in p["options"])):
+            raise FeedError("puzzle too long")
+        return {**p, "link": PUZZLE_URL, "source": (urlparse(PUZZLE_URL).hostname or "").removeprefix("www.")}
+    except Exception as e:
+        log(f"puzzle page skipped: {why(e)}")
+    return None
+
+
+def light_relief(day, config_dir=None, joke=None, puzzle=None):
+    """(joke, brainteaser) for a date, or None when LIGHT_RELIEF=0. A joke is a dict with setup and punch, a
+    brainteaser one with question and answer (both may also carry link, source and, for a brainteaser, title,
+    options and solution). joke/puzzle (see get_joke, get_puzzle) take the built-in pick's place when given."""
+    if not LIGHT_RELIEF:
+        return None
+    config_dir = config_dir or CONFIG
+    jokes = load_pairs(os.path.join(config_dir, "jokes.txt"), JOKES)
+    puzzles = load_pairs(os.path.join(config_dir, "brainteasers.txt"), BRAINTEASERS)
+    n = day.toordinal()
+    pair = lambda text, keys: dict(zip(keys, (x.strip() for x in text.split("|", 1))))
+    return (joke or pair(jokes[n % len(jokes)], ("setup", "punch")),
+            puzzle or pair(puzzles[(n + 11) % len(puzzles)], ("question", "answer")))
 
 
 # ---------- story clustering ----------
@@ -778,16 +1196,44 @@ def pick_stories(ranked, limit):
     return chosen[:max(limit, sum(1 for r in chosen if r.get("critical")))]
 
 
-def comic_html(c):
-    if not c:
+def relief_html(comic, fun, word=None):
+    """The closing section: the comic, a joke and a brainteaser (its answer folds away in a <details>), the word of the day."""
+    credit = lambda x: (f'<div class="credit">via <a href="{esc(x["link"])}" rel="noopener noreferrer">'
+                        f'{esc(x["source"])}</a></div>' if x.get("link") else "")
+    parts = []
+    if comic:
+        hover = (f'<figcaption><b>{esc(comic["title"])}</b>'
+                 + (f" &mdash; {esc(comic['hover'])}" if comic["hover"] else "") + "</figcaption>")
+        parts.append(f'<figure><a href="{esc(comic["link"])}" rel="noopener noreferrer"><img src="{esc(comic["src"])}" '
+                     f'alt="{esc(comic["alt"] or comic["title"])}"></a>{hover}</figure>')
+    if fun:
+        joke, puzzle = fun
+        lines = lambda text, cls: "".join(f'<p class="{cls}">{esc(t)}</p>' for t in text.split("\n") if t)
+        title = f'<p class="ptitle">{esc(puzzle["title"])}</p>' if puzzle.get("title") else ""
+        opts = ('<ol class="opts" type="A">' + "".join(f"<li>{esc(o)}</li>" for o in puzzle["options"]) + "</ol>"
+                if puzzle.get("options") else "")
+        why_ = "".join(f'<p class="sol">{esc(t)}</p>' for t in puzzle.get("solution", ()))
+        parts.append(
+            '<div class="pair">'
+            f'<div class="joke"><div class="kicker">Joke of the day</div>{lines(joke["setup"], "q")}'
+            f'{lines(joke["punch"], "a")}{credit(joke)}</div>'
+            f'<div class="puzzle"><div class="kicker">Brainteaser</div>{title}{lines(puzzle["question"], "q")}{opts}'
+            f'<details><summary>Show the answer</summary>{lines(puzzle["answer"], "a")}{why_}</details>'
+            f'{credit(puzzle)}</div></div>')
+    if word:
+        head = (f'<b>{esc(word["word"])}</b>' + (f' <span class="pron">{esc(word["pron"])}</span>' if word.get("pron") else "")
+                + (f' <i>{esc(word["pos"])}</i>' if word.get("pos") else ""))
+        about = (f'<details><summary>About the word</summary><p class="sol">{esc(word["explanation"])}</p></details>'
+                 if word.get("explanation") else "")
+        parts.append(f'<div class="word"><div class="kicker">Word of the day</div><p class="hw">{head}</p>'
+                     f'<p>{esc(word["definition"])}</p>'
+                     + (f'<p class="a">{esc(word["example"])}</p>' if word.get("example") else "") + about + credit(word) + "</div>")
+    if not parts:
         return ""
-    hover = f'<figcaption><b>{esc(c["title"])}</b>' + (f" &mdash; {esc(c['hover'])}" if c["hover"] else "") + "</figcaption>"
-    return ('<section class="comic"><h2 class="sec">Comic</h2><figure>'
-            f'<a href="{esc(c["link"])}" rel="noopener noreferrer"><img src="{esc(c["src"])}" alt="{esc(c["alt"] or c["title"])}"></a>'
-            f"{hover}</figure></section>")
+    return '<section class="relief"><h2 class="sec">Entertainment</h2>' + "".join(parts) + "</section>"
 
 
-def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=None):
+def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=None, fun=None, word=None):
     """rows: this run's kept stories. Return (html, story_count, lead_title), or None if empty."""
     # tips: practical how-to / configuration / hardening pieces, lifted out of the ranking, best few at the bottom.
     # The model must call it a tip AND the wording must look like one, so plain news never lands here.
@@ -798,7 +1244,7 @@ def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=No
     rows = [r for r in rows if r not in tips]
     tips_html = ('<section class="tips"><h2 class="sec">Tips of the day</h2><div class="rank">'
                  + "".join(story(t) for t in tips) + "</div></section>") if tips else ""
-    tail = tips_html + comic_html(comic)
+    tail = tips_html + relief_html(comic, fun, word)
     if not rows and not highlights and not tips:
         return None
     # rank = model score + bump per extra outlet (max 3) + priority keyword bonus + penalty for how-to and promo
@@ -876,9 +1322,22 @@ a:hover{text-decoration:underline}
 .banner li{padding:1px 0}
 .banner .when{color:var(--muted);font-size:.74rem;font-style:italic;margin-left:4px}
 .alert{background:var(--accent);color:#fff;padding:1px 6px;margin-right:4px;letter-spacing:.1em}
-.comic figure{margin:0;text-align:center}
-.comic img{max-width:100%;height:auto;border:1px solid var(--soft);background:#fff}
-.comic figcaption{max-width:720px;margin:8px auto 0;font-size:.8rem;color:var(--muted);font-style:italic}
+.relief figure{margin:0 0 20px;text-align:center}
+.relief img{max-width:100%;height:auto;border:1px solid var(--soft);background:#fff}
+.relief figcaption{max-width:720px;margin:8px auto 0;font-size:.8rem;color:var(--muted);font-style:italic}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
+.pair>div+div{border-left:1px solid var(--soft);padding-left:28px}
+.relief p{margin:.25rem 0 0;font-size:.98rem}
+.relief .a{font-style:italic;color:#33312b}
+.word{border-top:1px solid var(--soft);margin-top:18px;padding-top:12px}
+.word .hw{font-size:1.2rem}
+.word .pron{color:var(--muted);font-size:.9rem;margin:0 .35em}
+.relief .ptitle{font-weight:700;margin-top:.2rem}
+.relief .opts{margin:.3rem 0 0;padding-left:1.5rem;font-size:.92rem}
+.relief .sol{font-size:.9rem;color:var(--muted);font-style:normal}
+.relief .credit{font-size:.72rem;color:var(--muted);margin-top:.4rem}
+.relief .credit a{text-decoration:underline;text-underline-offset:2px}
+.relief summary{cursor:pointer;font-size:.82rem;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin-top:.35rem}
 .banner a{text-decoration:underline;text-underline-offset:2px}
 .also{font-size:.74rem;color:var(--muted);margin-top:8px;padding-top:4px;border-top:1px dotted var(--soft);line-height:1.4}
 .also a{text-decoration:underline;text-underline-offset:2px}
@@ -896,8 +1355,8 @@ section{padding-top:20px}
 .rank .story{margin:0 0 16px;padding-bottom:14px;border-bottom:1px dotted var(--soft)}
 footer{margin-top:28px;padding-top:8px;border-top:4px double var(--rule);font-size:.74rem;color:var(--muted);text-align:center;letter-spacing:.05em}
 @media(max-width:900px){.rank{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:700px){.front{grid-template-columns:1fr}.lead+.lead{border-left:0;padding-left:0;border-top:1px solid var(--rule);margin-top:16px;padding-top:16px}.rank{grid-template-columns:1fr}.page{padding:16px}}
-@media print{body{background:#fff;font-size:12px}.page{padding:0}a{text-decoration:none}}
+@media(max-width:700px){.pair{grid-template-columns:1fr}.pair>div+div{border-left:0;padding-left:0;border-top:1px solid var(--soft);margin-top:14px;padding-top:12px}.front{grid-template-columns:1fr}.lead+.lead{border-left:0;padding-left:0;border-top:1px solid var(--rule);margin-top:16px;padding-top:16px}.rank{grid-template-columns:1fr}.page{padding:16px}}
+@media print{body{background:#fff;font-size:12px}details:not([open])>*:not(summary){display:none}.page{padding:0}a{text-decoration:none}}
 </style></head>
 <body><div class="page">
 <header class="masthead"><h1>$paper</h1>
@@ -998,9 +1457,10 @@ def run(redo=False, day=None):
     with contextlib.closing(open_db(memory=bool(day))) as db:
         if redo:  # forget today's judgements so edited interests are applied to items still in the window
             db.execute("DELETE FROM items WHERE substr(edition,1,10)=?", (edition[:10],))
-        highlights = collect_highlights(db, edition, load_highlights(os.path.join(CONFIG, "highlights.txt")), span)
+        health = None if day else FeedHealth(db)       # a past-day rebuild is not a feed check
+        highlights = collect_highlights(db, edition, load_highlights(os.path.join(CONFIG, "highlights.txt")), span, health)
         ensure_model()
-        items, ignored = collect(feeds, db, edition, span)
+        items, ignored = collect(feeds, db, edition, span, health)
         todo, repeats = [], 0
         for members in group_stories(load_anchors(db) + items, THRESHOLD):
             new = [m for m in members if "old" not in m]
@@ -1046,10 +1506,13 @@ def run(redo=False, day=None):
             if n % 25 == 0:
                 log(f"{n}/{len(todo)}")
         result = render(kept, len(items) + ignored, edition, list(sections), len(feeds), started, highlights,
-                        None if day else get_comic())
+                        None if day else get_comic(health), light_relief(started.date(), joke=get_joke(started.date()), puzzle=get_puzzle(started.date())),
+                        get_word(started.date()))
         if result is None:
             db.commit()  # the rejections are worth remembering
-            log("nothing new matched your interests: no report written, no notification sent")
+            log("nothing new matched your interests: no report written, no edition notification sent")
+            if health:
+                health.alert()
             return
         page, count, lead_title = result
         path, rel = write_report(page, edition)
@@ -1068,6 +1531,7 @@ def run(redo=False, day=None):
         priority=4 if any(k["critical"] for k in kept) else 3,
         tags=["rotating_light", "newspaper"] if any(k["critical"] for k in kept) else ["newspaper"],
     )
+    health.alert()
 
 
 @contextlib.contextmanager

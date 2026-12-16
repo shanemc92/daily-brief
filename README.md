@@ -45,11 +45,17 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `TZ` | `UTC` | Schedule, filenames and report times |
 | `REPORT_BASE_URL` | empty | Public URL that maps to `REPORTS_DIR`. ntfy opens `<base>/YYYY/MM/<file>` |
 | `NTFY_URL` / `NTFY_TOPIC` / `NTFY_TOKEN` | empty | ntfy server, topic, optional bearer token. Empty URL disables notifications |
+| `FEED_ALERTS` | `1` | ntfy message when a feed starts failing and when it is back. `0` = off. See "Feed problems" |
+| `FEED_ALERT_AFTER` | `1` | Runs in a row a feed must fail before the first alert. Raise to `2` to ignore one-off blips |
 | `MODEL` | `qwen2.5:3b` | Any Ollama model that supports structured output |
 | `WINDOW_HOURS` | `24` | Ignore items older than this. Raise it (48) if you might miss a run |
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
 | `SECTION_SHARE` | empty | Percent of `MAX_STORIES` per section, e.g. `Security News:40,Vulnerabilities:30,Tech News:20`. See below |
 | `PRIORITY_BOOST` | `2` | Rank bonus for stories that mention a keyword from `## Priority` in `interests.md` |
+| `LIGHT_RELIEF` | `1` | A joke and a brainteaser at the bottom. `0` = off. See "Comic, joke and brainteaser" |
+| `JOKE_URL` | empty | Scrape the joke from this page instead of using the built-in list. `YYYY-MM-DD` in it stands for the date, e.g. `https://jokesoftheday.com/joke-of-the-day/YYYY-MM-DD` |
+| `PUZZLE_URL` | empty | Scrape the brainteaser from this page, e.g. `https://dailybrainchallenge.org/daily-puzzle` |
+| `WORD_URL` | empty | Add a word of the day from this page, e.g. `https://www.dictionary.com/word-of-the-day` |
 | `COMIC_FEED` | empty | Feed whose newest picture entry is embedded at the bottom, e.g. `https://xkcd.com/atom.xml` |
 | `MIN_SCORE` | `2` | Model score 1-5, items below are hidden |
 | `PAPER_NAME` | `The Daily Brief` | Masthead |
@@ -74,6 +80,16 @@ Set `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` (plus `S3_ENDPOINT` for any
 - Create a key that can only `s3:PutObject` that one object. Nothing else is needed.
 - The page is private data (it shows what you follow). Serve it through something with access control, or accept that anyone with the address can read it. A private bucket behind CloudFront with an origin access control, or behind your own reverse proxy with authentication, both work.
 - It is a plain signed `PUT` (no extra Python packages). AWS uses virtual-hosted URLs, a custom endpoint uses path style (`S3_PATH_STYLE=0` switches that to virtual-hosted).
+
+## Feed problems
+
+A feed that cannot be read (HTTP error, timeout, too large, or a page that is not a feed) never stops a run, but the tool now tells you. It covers `feeds.txt`, the watchlist in `highlights.txt` and the `COMIC_FEED`. After the run you get one ntfy message listing the feeds that started failing, with the reason (`HTTPError 403`, `feed took longer than 45s`, `empty or unparsable`). A feed that stays broken is not repeated on every run; when it works again you get one low-priority "working again" message.
+
+- Feeds are named by host and path only. A token in the query string or user info (`?token=...`, `user:pass@`) never reaches the notification, the log, or the database, which keeps only a hash of the URL.
+- The alert is sent even when a run finds no new stories and writes no report.
+- `FEED_ALERT_AFTER=2` waits for two failed runs in a row, so a single timeout stays quiet. Nothing is sent for a past-day rebuild with `--date`.
+- `FEED_ALERTS=0` turns the messages off. They need `NTFY_URL` and `NTFY_TOPIC`, like every notification.
+- If every feed fails (for example the network is down) the run itself fails and you get the "run failed" message instead.
 
 ## Resource limits
 
@@ -102,6 +118,7 @@ Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no s
 - An edition contains only items not seen in an earlier edition, so the evening paper does not repeat the morning one.
 - If nothing new matches your interests, no file is written and no notification is sent.
 - If a run fails (Ollama down, every feed dead, reports folder not writable), you get a high-priority ntfy message. The scheduler keeps going.
+- If one feed fails (see "Feed problems"), the run carries on without it and you get a normal-priority ntfy message.
 - A run is all or nothing. Everything it records is committed only after the report file is written, so a run that fails, or that is stopped by `docker stop` or a reboot, leaves no trace and its items are picked up by the next edition. Nothing is ever marked as seen without being shown.
 - A failed model call is not saved, so that item is retried next edition. Rows older than 30 days are pruned.
 - Only one run happens at a time. A manual `--now` while a scheduled run is going exits with "another run is already in progress".
@@ -136,9 +153,19 @@ When a story reports an RCE-type flaw (remote code execution, command injection,
 
 Put product names, malware families and the like under `## Priority` in `interests.md`, one per bullet. A story that mentions one as a whole word or phrase gets `PRIORITY_BOOST` (default +2) added to its rank, so your edge devices (FortiGate, Palo Alto, Cisco ASA, NetScaler...) float up without being forced past everything else.
 
-## Comic
+## Entertainment: comic, joke, brainteaser, word of the day
 
-Set `COMIC_FEED` (for example `https://xkcd.com/atom.xml`) and each report ends with the newest entry of that feed that has a picture. The picture is downloaded by the container and embedded in the report, so opening it makes no request to the comic's site. Only pictures hosted by the same site as the feed are fetched (max 2 MB, PNG/JPEG/GIF), store promotions are skipped, and a failure just leaves the comic out.
+The report ends with an "Entertainment" section: the comic, a joke and a brainteaser side by side, then the word of the day. The brainteaser's answer and the word's explanation fold away behind a plain HTML `<details>` (no script). Set `LIGHT_RELIEF=0` to leave the joke, brainteaser and word out.
+
+By default one joke and one brainteaser are picked per calendar day from a built-in list (30 jokes, 31 brainteasers, mostly IT flavoured), stepping through in order, so the morning and evening editions agree and nothing repeats until the list is used up. To use your own, add `jokes.txt` (`setup | punchline`) and/or `brainteasers.txt` (`question | answer`) to the config folder, one per line, `#` for comments. A file with at least one valid line replaces the built-in list.
+
+Three settings scrape live content instead. Each takes a few requests per run with an identifiable user agent, credits its source with a link, and falls back quietly (the built-in joke or brainteaser, or no word at all) whenever the site is down, changed, or has nothing for the day. Check a site's terms before pointing the tool at it, and remember the joke and puzzle text is theirs: if you publish the report (for example to a public S3 bucket) you are republishing it.
+
+- `JOKE_URL=https://jokesoftheday.com/joke-of-the-day/YYYY-MM-DD` reads that day's joke page (`YYYY-MM-DD` becomes the edition's date). The site's own category varies (clean, marriage, bar, golf), and jokes over about 1,800 characters are skipped for the built-in one.
+- `PUZZLE_URL=https://dailybrainchallenge.org/daily-puzzle` shows the site's puzzle for the day with its options, answer and written solution. That page is script-driven: its HTML is a cached copy with no answer, so the tool reads the puzzle list from the data script the page loads and picks the day's puzzle the way the site does (days since 1970-01-01 modulo the list length, 21 puzzles at the time of writing).
+- `WORD_URL=https://www.dictionary.com/word-of-the-day` shows the word with pronunciation, part of speech, definition and example. The site's day starts in US time, so a morning edition can still show the previous word, and the page only holds the last five days, which limits `--date` for this item.
+
+For the comic, set `COMIC_FEED` (for example `https://xkcd.com/atom.xml`) and each report ends with the newest entry of that feed that has a picture. The picture is downloaded by the container and embedded in the report, so opening it makes no request to the comic's site. Only pictures hosted by the same site as the feed are fetched (max 2 MB, PNG/JPEG/GIF), store promotions are skipped, and a failure just leaves the comic out.
 
 ## Rebuilding a past day
 

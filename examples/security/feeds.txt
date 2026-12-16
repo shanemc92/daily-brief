@@ -6,7 +6,7 @@ https://www.ncsc.gov.ie/news/alerts.rss
 # Vulnerabilities
 https://community.ui.com/rss/releases/Security/f3f45fa2-1784-4594-b48d-28baf317b208
 https://www.cisecurity.org/feed/advisories
-https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml
+https://www.cisa.gov/cybersecurity-advisories/all.xml
 
 # Edge-device vendor advisories
 https://filestore.fortinet.com/fortiguard/rss/ir.xml

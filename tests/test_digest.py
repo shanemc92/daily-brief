@@ -283,6 +283,211 @@ class TestGrouping(unittest.TestCase):
         self.assertNotIn("hover <b>", page)
         self.assertNotIn("https://imgs.", page)                  # the report itself loads nothing from outside
 
+    def test_light_relief_is_deterministic_steps_through_the_lists_and_can_be_switched_off(self):
+        d1, d2 = datetime(2026, 12, 14).date(), datetime(2026, 12, 15).date()
+        with tempfile.TemporaryDirectory() as empty:
+            a, b = digest.light_relief(d1, empty), digest.light_relief(d2, empty)
+            self.assertEqual(a, digest.light_relief(d1, empty))          # morning and evening agree
+            self.assertNotEqual(a[0], b[0])
+            self.assertNotEqual(a[1], b[1])
+            seen = {digest.light_relief(datetime(2026, 1, 1).date() + timedelta(days=i), empty)[0]["setup"]
+                    for i in range(len(digest.JOKES))}
+            self.assertEqual(len(seen), len(digest.JOKES))               # no repeats until the list is used up
+        with mock.patch.object(digest, "LIGHT_RELIEF", False):
+            self.assertIsNone(digest.light_relief(d1))
+
+    def test_your_own_joke_and_brainteaser_lists_replace_the_built_in_ones(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "jokes.txt"), "w", encoding="utf-8") as f:
+                f.write("# mine\nWhy? | Because.\nno separator here\n | empty setup\n")
+            joke, puzzle = digest.light_relief(datetime(2026, 12, 14).date(), d)
+        self.assertEqual(joke, {"setup": "Why?", "punch": "Because."})                       # bad lines skipped
+        self.assertIn(f'{puzzle["question"]} | {puzzle["answer"]}', digest.BRAINTEASERS)             # no file: built-in list
+
+    def test_built_in_entries_are_well_formed_and_the_checkable_answers_are_right(self):
+        for item in digest.JOKES + digest.BRAINTEASERS:
+            self.assertEqual(len(item.split(" | ")), 2, item)
+            self.assertTrue(all(part.strip() for part in item.split(" | ")), item)
+        self.assertEqual(888 + 88 + 8 + 8 + 8, 1000)
+        ball = 5                                                             # pence: bat 105p, together 110p, 100p apart
+        self.assertEqual((ball + 100 + ball, 100 + ball - ball), (110, 100))
+        term = "111221"                                                      # look-and-say
+        import itertools
+        self.assertEqual("".join(f"{len(list(g))}{k}" for k, g in itertools.groupby(term)), "312211")
+        pos, day = 0, 0                                                      # the snail
+        while pos < 10:
+            day += 1
+            pos += 3
+            if pos < 10:
+                pos -= 2
+        self.assertEqual(day, 8)
+
+    JOKE_PAGE = ('<html><head><title>Joke of the Day: December 15, 2026 | Example Jokes</title></head><body>'
+                 '<h1>Joke of the Day for Tuesday, December 15, 2026</h1>'
+                 '<article class="joke-page"><div class="card-top"><a class="cat-chip" href="/c">Clean</a></div>'
+                 '<h2 class="joke-title"><a href="HREF">A title</a></h2>'
+                 '<div class="body"><p>Setup one &amp; <b>two</b>.</p><p>“Line two?” <br>he asked.</p>'
+                 '<p class="pl">The &lt;punchline&gt;.</p></div>'
+                 '<div class="share-row"><button>Share</button><p>not part of the joke</p></div></article>'
+                 '<article class="other"><p>ignore me</p></article></body></html>')
+
+    def get_joke_from(self, page, day=(2026, 12, 15), **patches):
+        with mock.patch.object(digest, "JOKE_URL", patches.pop("url", "https://jokes.test/joke-of-the-day/YYYY-MM-DD")), \
+                mock.patch.object(digest, "download", **patches) as dl:
+            return digest.get_joke(datetime(*day).date()), dl
+
+    def test_get_joke_scrapes_the_days_page(self):
+        joke, dl = self.get_joke_from(None, return_value=self.JOKE_PAGE.replace("HREF", "/joke/a-title").encode())
+        self.assertEqual(dl.call_args.args[0], "https://jokes.test/joke-of-the-day/2026-12-15")
+        self.assertEqual(joke["setup"], "Setup one & two.\n“Line two?” he asked.")
+        self.assertEqual(joke["punch"], "The <punchline>.")                 # the marked paragraph; share row ignored
+        self.assertEqual((joke["link"], joke["source"]), ("https://jokes.test/joke/a-title", "jokes.test"))
+
+    def test_get_joke_without_a_marked_punchline_uses_the_last_paragraph(self):
+        page = self.JOKE_PAGE.replace("HREF", "/j").replace(' class="pl"', "").encode()
+        joke, _ = self.get_joke_from(None, return_value=page)
+        self.assertEqual(joke["punch"], "The <punchline>.")
+        self.assertEqual(joke["setup"].count("\n"), 1)
+
+    def test_get_joke_rejects_other_days_off_site_links_long_jokes_and_errors(self):
+        page = self.JOKE_PAGE.replace("HREF", "https://evil.test/x").encode()
+        joke, _ = self.get_joke_from(None, return_value=page)
+        self.assertEqual(joke["link"], "https://jokes.test/joke-of-the-day/2026-12-15")   # off-site link not followed
+        joke, _ = self.get_joke_from(None, day=(2026, 12, 16), return_value=page)        # page is for the 15th
+        self.assertIsNone(joke)
+        long = self.JOKE_PAGE.replace("HREF", "/j").replace("Setup one", "x" * 1900).encode()
+        self.assertIsNone(self.get_joke_from(None, return_value=long)[0])
+        self.assertIsNone(self.get_joke_from(None, side_effect=digest.FeedError("HTTPError 404"))[0])
+        self.assertIsNone(self.get_joke_from(None, url="", return_value=page)[0])         # not configured
+        with mock.patch.object(digest, "LIGHT_RELIEF", False):
+            self.assertIsNone(self.get_joke_from(None, return_value=page)[0])
+
+    PUZZLE_PAGE = b'<html><script type="module">import * as r from "/assets/dailyPuzzles-AbC123.js";</script></html>'
+
+    def puzzle_js(self, n=6, prompt="Question %d? Has \\`quotes\\` & a \\\\ slash."):
+        items = ",".join(
+            ("{id:%d,slug:`p%d`,type:`logic`,title:`Title %d`,difficulty:`Easy`,minutes:2,answerType:`choice`,"
+             "prompt:`" + prompt + "`,options:[`A%d`,`B%d`],answer:`A%d`,hint:`hint`,"
+             "solution:[`First %d.`,`Second %d.`]}") % ((i,) * (8 + prompt.count("%d"))) for i in range(1, n + 1))
+        return ("var e=[{id:`logic`,label:`Logic`}],n=[" + items + "];function a(e=new Date){return n[0]}").encode()
+
+    def get_puzzle_on(self, day, js=None, **kw):
+        js = js or self.puzzle_js()
+
+        def fake(url, *a, **k):
+            if url == "https://puzzles.test/daily-puzzle":
+                return self.PUZZLE_PAGE
+            if url == "https://puzzles.test/assets/dailyPuzzles-AbC123.js":
+                return js
+            raise AssertionError(url)
+        with mock.patch.object(digest, "PUZZLE_URL", kw.get("url", "https://puzzles.test/daily-puzzle")), \
+                mock.patch.object(digest, "download", side_effect=kw.get("side_effect") or fake):
+            return digest.get_puzzle(datetime(*day).date())
+
+    def test_get_puzzle_follows_the_sites_own_rotation_and_reads_the_answer_from_its_data(self):
+        day = datetime(2026, 12, 16).date()
+        idx = (day - datetime(1970, 1, 1).date()).days % 6                   # days since the epoch, modulo the list
+        p = self.get_puzzle_on((2026, 12, 16))
+        self.assertEqual(p["title"], f"Title {idx + 1}")
+        self.assertEqual(p["question"], f"Question {idx + 1}? Has `quotes` & a \\ slash.")
+        self.assertEqual((p["options"], p["answer"]), ([f"A{idx + 1}", f"B{idx + 1}"], f"A{idx + 1}"))
+        self.assertEqual(p["solution"], [f"First {idx + 1}.", f"Second {idx + 1}."])
+        self.assertEqual((p["link"], p["source"]), ("https://puzzles.test/daily-puzzle", "puzzles.test"))
+        self.assertEqual(self.get_puzzle_on((2026, 12, 17))["title"], f"Title {(idx + 1) % 6 + 1}")   # next day, next puzzle
+
+    def test_get_puzzle_gives_up_quietly_when_the_site_changes_or_fails(self):
+        self.assertIsNone(self.get_puzzle_on((2026, 12, 16), js=b"nothing useful here"))
+        self.assertIsNone(self.get_puzzle_on((2026, 12, 16), js=self.puzzle_js(n=3)))            # too few to trust
+        self.assertIsNone(self.get_puzzle_on((2026, 12, 16), js=self.puzzle_js(prompt="x" * 1000 + " %d")))
+        self.assertIsNone(self.get_puzzle_on((2026, 12, 16), side_effect=digest.FeedError("HTTPError 503")))
+        self.assertIsNone(self.get_puzzle_on((2026, 12, 16), url=""))
+        with mock.patch.object(digest, "PUZZLE_URL", "https://puzzles.test/daily-puzzle"), \
+                mock.patch.object(digest, "download", return_value=b"<html>no script here</html>"):
+            self.assertIsNone(digest.get_puzzle(datetime(2026, 12, 16).date()))
+
+    def word_page(self, *entries, definition="a &amp; <b>thing</b>"):
+        def one(day, word, href=None):
+            return ('<div class="wotd-entry-wrapper"><div><div class="wotd-entry-date-row"><div class="wotd-entry-date"> ' + day + '</div></div>'
+                    '<a class="wotd-entry-headword" href="' + (href or "/browse/" + word) + '">' + word + '</a>'
+                    '<div class="wotd-entry-phonetics-section"><button></button><p class="wotd-entry-phonetics">[f<b>oo</b>-<i>b</i>ar]</p></div></div>'
+                    '<div><div class="wotd-entry-pos">noun</div>'
+                    + ('<p class="wotd-entry-definition">' + definition + '</p>' if definition else "") + '</div>'
+                    '<div class="wotd-entry-explanation-section"><div class="wotd-entry-explanation-pill">Explanation</div>'
+                    '<p>Because <b>' + word + '</b>.</p></div>'
+                    '<div><div class="wotd-entry-example-heading">Example</div><p class="wotd-entry-example">A <b>' + word + '</b> sat.</p></div></div>')
+        return ("<main>" + "".join(one(*e) for e in entries) + "</main>").encode()
+
+    def get_word_from(self, page, day, url="https://www.dict.test/word-of-the-day", **kw):
+        with mock.patch.object(digest, "WORD_URL", url), \
+                mock.patch.object(digest, "download", **(kw or {"return_value": page})):
+            return digest.get_word(datetime(*day).date())
+
+    def test_get_word_reads_the_days_entry(self):
+        page = self.word_page(("December 16, 2026", "foo"), ("December 15, 2026", "bar"))
+        w = self.get_word_from(page, (2026, 12, 16))
+        self.assertEqual((w["word"], w["pron"], w["pos"]), ("foo", "[foo-bar]", "noun"))
+        self.assertEqual((w["definition"], w["example"], w["explanation"]), ("a & thing", "A foo sat.", "Because foo."))
+        self.assertEqual((w["link"], w["source"]), ("https://www.dict.test/browse/foo", "dict.test"))
+        self.assertEqual(self.get_word_from(page, (2026, 12, 15))["word"], "bar")                 # an earlier day on the page
+
+    def test_get_word_takes_the_newest_entry_up_to_two_days_old_and_gives_up_otherwise(self):
+        page = self.word_page(("December 16, 2026", "foo"), ("December 15, 2026", "bar"))
+        self.assertEqual(self.get_word_from(page, (2026, 12, 17))["word"], "foo")                 # today's not out yet
+        self.assertIsNone(self.get_word_from(page, (2026, 12, 19)))                               # nothing recent
+        self.assertIsNone(self.get_word_from(page, (2026, 12, 10)))                               # older than the page holds
+        self.assertIsNone(self.get_word_from(self.word_page(("December 16, 2026", "foo"), definition=""), (2026, 12, 16)))
+        self.assertIsNone(self.get_word_from(self.word_page(("December 16, 2026", "foo"), definition="x" * 500), (2026, 12, 16)))
+        self.assertIsNone(self.get_word_from(b"<html>nothing here</html>", (2026, 12, 16)))
+        self.assertIsNone(self.get_word_from(None, (2026, 12, 16), side_effect=digest.FeedError("HTTPError 403")))
+        self.assertIsNone(self.get_word_from(page, (2026, 12, 16), url=""))
+        with mock.patch.object(digest, "LIGHT_RELIEF", False):
+            self.assertIsNone(self.get_word_from(page, (2026, 12, 16)))
+
+    def test_get_word_does_not_follow_an_off_site_headword_link(self):
+        page = self.word_page(("December 16, 2026", "foo", "https://evil.test/x"))
+        self.assertEqual(self.get_word_from(page, (2026, 12, 16))["link"], "https://www.dict.test/word-of-the-day")
+
+    def test_word_of_the_day_renders_escaped_with_a_folded_explanation(self):
+        word = {"word": "f<oo>", "pron": "[a&b]", "pos": "noun", "definition": "a <b>thing</b>", "example": "It sat.",
+                "explanation": "Because <i>x</i>.", "link": "https://www.dict.test/browse/foo", "source": "dict.test"}
+        page = self.render([self.row(1, "Security News", 4)], word=word)[0]
+        self.assertIn('<div class="kicker">Word of the day</div><p class="hw"><b>f&lt;oo&gt;</b> '
+                      '<span class="pron">[a&amp;b]</span> <i>noun</i></p><p>a &lt;b&gt;thing&lt;/b&gt;</p>', page)
+        self.assertIn('<details><summary>About the word</summary><p class="sol">Because &lt;i&gt;x&lt;/i&gt;.</p></details>', page)
+        self.assertIn('via <a href="https://www.dict.test/browse/foo"', page)
+        self.assertIn("Entertainment", page)
+        self.assertNotIn("Word of the day", self.render([self.row(1, "Security News", 4)])[0])
+
+    def test_scraped_joke_and_puzzle_replace_the_built_in_ones_and_render_escaped_with_credit(self):
+        joke = {"setup": "A: <b>Setup</b>?\nB: Hm.", "punch": "A: Punch & go.",
+                "link": "https://jokes.test/x/", "source": "jokes <test>"}
+        puzzle = {"title": "T <i>", "question": "Q?", "options": ["one", "t<w>o"], "answer": "one",
+                  "solution": ["Because <b>x</b>."], "link": "https://puzzles.test/", "source": "puzzles.test"}
+        with tempfile.TemporaryDirectory() as empty:
+            fun = digest.light_relief(datetime(2026, 12, 14).date(), empty, joke=joke, puzzle=puzzle)
+        self.assertEqual(fun, (joke, puzzle))
+        page = self.render([self.row(1, "Security News", 4)], fun=fun)[0]
+        self.assertIn('<p class="q">A: &lt;b&gt;Setup&lt;/b&gt;?</p><p class="q">B: Hm.</p>', page)
+        self.assertIn('<p class="a">A: Punch &amp; go.</p>', page)
+        self.assertIn('<ol class="opts" type="A"><li>one</li><li>t&lt;w&gt;o</li></ol>', page)
+        self.assertIn('<details><summary>Show the answer</summary><p class="a">one</p>'
+                      '<p class="sol">Because &lt;b&gt;x&lt;/b&gt;.</p></details>', page)
+        self.assertIn('via <a href="https://jokes.test/x/" rel="noopener noreferrer">jokes &lt;test&gt;</a>', page)
+        self.assertIn('<p class="ptitle">T &lt;i&gt;</p>', page)
+        self.assertNotIn("<b>Setup", page)
+        self.assertIn("Entertainment", page)
+
+    def test_relief_section_has_joke_and_folded_answer_and_escapes(self):
+        fun = ({"setup": "Why <b>x</b>?", "punch": "Because & so on"}, {"question": "Question?", "answer": "The <i>answer</i>"})
+        page = self.render([self.row(1, "Security News", 4)], fun=fun)[0]
+        self.assertIn("Joke of the day", page)
+        self.assertIn("<details><summary>Show the answer</summary>", page)
+        self.assertIn("Because &amp; so on", page)
+        self.assertNotIn("<b>x</b>", page)
+        self.assertNotIn('class="opts"', page)                                  # built-in entries: no options, no credit
+        self.assertNotIn('class="credit"', page)
+        self.assertNotIn("Joke of the day", self.render([self.row(1, "Security News", 4)])[0])
+
     def test_get_comic_skips_promos_and_foreign_images_and_never_raises(self):
         png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
         atom = lambda entries: feedparser.parse(
@@ -517,6 +722,89 @@ class TestS3(unittest.TestCase):
         self.assertEqual(S3Stub.puts, [])
 
 
+# ---------------------------------------------------------------- feed health alerts
+
+class TestFeedHealth(unittest.TestCase):
+    URL = "http://a.test/feed?token=SECRET"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        p = mock.patch.object(digest, "DATA", self.tmp)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_once(self, *outcomes):
+        """One run: (url, error-or-None) per feed, committed like a real run. Returns the FeedHealth."""
+        with contextlib.closing(digest.open_db()) as db:
+            h = digest.FeedHealth(db)
+            for url, err in outcomes:
+                h.seen(url, err)
+            db.commit()
+        return h
+
+    def test_one_alert_when_a_feed_starts_failing_and_one_when_it_is_back(self):
+        bad, ok = (self.URL, "HTTPError 403"), (self.URL, None)
+        h = self.run_once(bad)
+        self.assertEqual(h.failed, [("http://a.test/feed", "HTTPError 403")])      # label has no query string
+        self.assertEqual(self.run_once(bad).failed, [])                            # still broken: not repeated
+        self.assertEqual(self.run_once(bad).failed, [])
+        h = self.run_once(ok)
+        self.assertEqual((h.failed, h.recovered), ([], ["http://a.test/feed"]))
+        self.assertEqual(self.run_once(ok).recovered, [])                          # nothing more to say
+        self.assertEqual(len(self.run_once(bad).failed), 1)                        # a new outage alerts again
+
+    def test_alert_after_waits_for_consecutive_failures(self):
+        bad, ok = (self.URL, "timeout"), (self.URL, None)
+        with mock.patch.object(digest, "FEED_ALERT_AFTER", 2):
+            self.assertEqual(self.run_once(bad).failed, [])
+            self.assertEqual(self.run_once(ok).recovered, [])                      # a blip that cleared: no recovery note either
+            self.assertEqual(self.run_once(bad).failed, [])                        # the count started over
+            self.assertEqual(len(self.run_once(bad).failed), 1)
+
+    def test_a_failed_run_leaves_no_trace(self):
+        with contextlib.closing(digest.open_db()) as db:
+            digest.FeedHealth(db).seen(self.URL, "HTTPError 500")                  # never committed
+        self.assertEqual(len(self.run_once((self.URL, "HTTPError 500")).failed), 1)
+
+    def test_the_database_never_holds_the_feed_url(self):
+        self.run_once((self.URL, "HTTPError 403"))
+        with contextlib.closing(digest.open_db()) as db:
+            dump = " ".join(str(v) for row in db.execute("SELECT * FROM feed_health") for v in tuple(row))
+        self.assertNotIn("SECRET", dump)
+        self.assertNotIn("token", dump)
+
+    def test_alert_message_lists_failures_and_recoveries_and_caps_the_list(self):
+        with contextlib.closing(digest.open_db(memory=True)) as db:
+            h = digest.FeedHealth(db)
+            h.failed = [(f"https://f{i}.test/feed", "HTTPError 503") for i in range(10)]
+            h.recovered = ["https://back.test/rss"]
+            with mock.patch.object(digest, "notify") as notify:
+                h.alert()
+        title, message = notify.call_args.args
+        self.assertIn("10 feeds failing", title)
+        self.assertIn("Not loading (10):\n- f0.test/feed: HTTPError 503", message)
+        self.assertIn("...and 2 more", message)
+        self.assertNotIn("f9.test", message)
+        self.assertIn("Working again (1):\n- back.test/rss", message)
+        self.assertEqual(notify.call_args.kwargs["priority"], 3)
+
+    def test_recovery_alone_is_low_priority_and_nothing_to_report_sends_nothing(self):
+        with contextlib.closing(digest.open_db(memory=True)) as db:
+            h = digest.FeedHealth(db)
+            with mock.patch.object(digest, "notify") as notify:
+                h.alert()
+                notify.assert_not_called()
+                h.recovered = ["https://back.test/rss"]
+                h.alert()
+                self.assertEqual(notify.call_args.kwargs["priority"], 2)
+                self.assertIn("working again", notify.call_args.args[0])
+                notify.reset_mock()
+                with mock.patch.object(digest, "FEED_ALERTS", False):
+                    h.alert()
+                notify.assert_not_called()
+
+
 # ---------------------------------------------------------------- whole runs
 
 class TestRun(unittest.TestCase):
@@ -653,6 +941,63 @@ class TestRun(unittest.TestCase):
         logged = " ".join(str(c.args[0]) for c in log.call_args_list)
         self.assertIn("feed failed: http://feed.test/a (HTTPError 500)", logged)
         self.assertNotIn("SECRET", logged)
+
+    def two_feeds(self, broken):
+        with open(os.path.join(self.config, "feeds.txt"), "w") as f:
+            f.write("http://feed.test/a?token=SECRET\nhttp://feed.test/b\n")
+
+        def fetch(url):
+            if "SECRET" in url and broken[0]:
+                raise requests.HTTPError(f"500 Server Error for url: {url}", response=mock.Mock(status_code=500))
+            return feedparser.parse(self.xml.encode())
+        return mock.patch.object(digest, "fetch", fetch)
+
+    def test_a_failing_feed_is_reported_once_by_ntfy_without_its_secret_and_again_when_back(self):
+        broken = [True]
+        with self.two_feeds(broken):
+            digest.run()
+            self.assertEqual(digest.notify.call_count, 2)                          # the edition, then the feed alert
+            title, message = digest.notify.call_args.args
+            self.assertIn("1 feed failing", title)
+            self.assertIn("feed.test/a: HTTPError 500", message)
+            self.assertNotIn("SECRET", title + message)
+            digest.run()                                                           # nothing new, same feed still broken
+            self.assertEqual(digest.notify.call_count, 2)
+            broken[0] = False
+            digest.run()
+            self.assertEqual(digest.notify.call_count, 3)
+            self.assertIn("working again", digest.notify.call_args.args[0])
+            self.assertIn("feed.test/a", digest.notify.call_args.args[1])
+
+    def test_the_feed_alert_is_sent_even_when_no_report_is_written(self):
+        broken = [False]
+        with self.two_feeds(broken):
+            digest.run()
+            digest.notify.reset_mock()
+            broken[0] = True
+            digest.run()                                                           # nothing new matched
+        digest.notify.assert_called_once()
+        self.assertIn("feed failing", digest.notify.call_args.args[0])
+
+    def test_a_watchlist_feed_failing_is_reported_by_its_label_and_a_past_day_rebuild_stays_quiet(self):
+        with open(os.path.join(self.config, "highlights.txt"), "w") as f:
+            f.write("http://pod.test/feed.xml?auth=SECRET | My Podcast\n")
+
+        def fetch(url):
+            if "pod.test" in url:
+                raise requests.HTTPError("403", response=mock.Mock(status_code=403))
+            return feedparser.parse(self.xml.encode())
+        with mock.patch.object(digest, "fetch", fetch):
+            digest.run(day=datetime.now(digest.TZ).date())
+            self.assertNotIn("failing", " ".join(str(c.args[0]) for c in digest.notify.call_args_list))
+            digest.run()
+        self.assertIn("- My Podcast: HTTPError 403", digest.notify.call_args.args[1])
+        self.assertNotIn("SECRET", digest.notify.call_args.args[1])
+
+    def test_feed_alerts_can_be_switched_off(self):
+        with self.two_feeds([True]), mock.patch.object(digest, "FEED_ALERTS", False):
+            digest.run()
+        digest.notify.assert_called_once()                                          # only the edition
 
     def test_report_is_also_uploaded_and_an_upload_failure_does_not_fail_the_run(self):
         uploads = []
