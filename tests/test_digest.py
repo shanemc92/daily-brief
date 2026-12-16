@@ -1494,6 +1494,11 @@ class TestCveSplit(unittest.TestCase):
         self.assertEqual(self.split("Vulnerabilities", "patched cve-2026-0001"), "Vulnerabilities")      # case does not matter
         self.assertEqual(self.split("Security News", "Ransomware gang leaks files"), "Security News")
 
+    def test_the_word_cve_counts_but_only_as_a_whole_word(self):
+        self.assertEqual(self.split("Security News", "Oracle patch update addresses 281 CVEs"), "Vulnerabilities")
+        self.assertEqual(self.split("Security News", "Bulletin on a new CVE under embargo"), "Vulnerabilities")
+        self.assertEqual(self.split("Vulnerabilities", "The cvesco report is out"), "Security News")
+
     def test_other_sections_and_an_unset_rule_change_nothing(self):
         self.assertEqual(self.split("Tech News", "Browser fixes CVE-2026-0001"), "Tech News")
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=()), "Security News")

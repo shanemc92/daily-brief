@@ -943,6 +943,7 @@ STOP = set(
     "may not no than more most up out amid vs has have had also".split()
 )
 CVE_RE = re.compile(r"cve-\d{4}-\d{4,7}")
+CVE_WORD_RE = re.compile(r"\bcves?\b")  # "281 CVEs" counts as mentioning CVEs for CVE_SPLIT even without a number
 
 
 def tokenize(text):
@@ -1159,15 +1160,16 @@ def priority_hits(text, priority):
 
 
 def cve_split(section, text, sections):
-    """CVE_SPLIT='A|B': a story is in A only if it mentions a CVE number, and a security story that does mention
-    one moves from B to A. Everything else keeps the model's choice. Names are matched ignoring case."""
+    """CVE_SPLIT='A|B': a story is in A only if it mentions a CVE (a number like CVE-2026-1234, or the word CVE/CVEs), and a
+    security story that does mention one moves from B to A. Everything else keeps the model's choice. Names are matched ignoring case."""
     if len(CVE_SPLIT) != 2:
         return section
     names = {n.lower(): n for n in sections}
     a, b = (names.get(x.lower()) for x in CVE_SPLIT)
     if not (a and b) or section not in (a, b):
         return section
-    return a if CVE_RE.search(text.lower()) else b
+    low = text.lower()
+    return a if CVE_RE.search(low) or CVE_WORD_RE.search(low) else b
 
 
 def matches_priority(members, priority):
@@ -1528,7 +1530,7 @@ a:hover{text-decoration:underline}
 section{padding-top:20px}
 .sec{margin:0 0 12px;font-size:1.25rem;font-variant:small-caps;letter-spacing:.06em;border-top:3px solid var(--rule);border-bottom:1px solid var(--rule);padding:4px 0}
 .grp{padding-top:14px}
-.grp .sec{font-size:1.08rem;color:var(--accent);border-top:1px solid var(--rule);border-bottom:1px solid var(--soft);margin-bottom:10px}
+.sec{break-after:avoid}.grp .sec{font-size:1.08rem;color:var(--accent);border-top:1px solid var(--rule);border-bottom:1px solid var(--soft);margin-bottom:10px}
 .front+.grp .sec{border-top:0}
 .rank{display:grid;grid-template-columns:repeat(3,1fr);gap:0 28px}
 .rank .story{margin:0 0 16px;padding-bottom:14px;border-bottom:1px dotted var(--soft)}
@@ -1685,6 +1687,10 @@ def run(redo=False, day=None):
                                  critical=crit, priority=matches_priority(new, priority)))
             if n % 25 == 0:
                 log(f"{n}/{len(todo)}")
+        tally = Counter(r["section"] for r in kept)
+        log("judged " + str(len(todo)) + " stories, kept " + str(len(kept)) + ": "
+            + (", ".join(f"{k} {v}" for k, v in tally.most_common()) or "none")
+            + f" (the rest were judged off-topic or scored under {MIN_SCORE})")
         add_epss(kept)
         result = render(kept, len(items) + ignored, edition, list(sections), len(feeds), started, highlights,
                         None if day else get_comic(health), light_relief(started.date(), joke=get_joke(started.date()), puzzle=get_puzzle(started.date())),

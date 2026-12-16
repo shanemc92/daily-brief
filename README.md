@@ -56,7 +56,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `WINDOW_HOURS` | `24` | Ignore items older than this. Raise it (48) if you might miss a run |
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
 | `GROUP_SECTIONS` | `1` | After the two lead stories, one block per section (in the order of `interests.md`) instead of one ranked grid. `0` = the flat grid |
-| `CVE_SPLIT` | empty | `Vulnerabilities|Security News`: a hard rule that only stories mentioning a CVE number are in the first section and the rest of the security stories are in the second. See "Grouping by section" |
+| `CVE_SPLIT` | empty | `Vulnerabilities|Security News`: a hard rule that only stories mentioning a CVE (a number, or the word CVE/CVEs) are in the first section and the rest of the security stories are in the second. See "Grouping by section" |
 | `SECTION_SHARE` | empty | Percent of `MAX_STORIES` per section, e.g. `Security News:40,Vulnerabilities:30,Tech News:20`. See below |
 | `PRIORITY_BOOST` | `2` | Rank bonus for stories that mention a keyword from `## Priority` in `interests.md` |
 | `LIGHT_RELIEF` | `1` | A joke, then a brainteaser or a fact (they alternate by day), at the bottom. `0` = off. See "Entertainment" |
