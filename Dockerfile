@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 LABEL org.opencontainers.image.source="https://github.com/shanemc92/daily-brief" \
       org.opencontainers.image.description="Local-LLM RSS digest: ranked, deduplicated newspaper-style HTML report" \
       org.opencontainers.image.licenses="MIT"

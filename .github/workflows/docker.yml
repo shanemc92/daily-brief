@@ -9,7 +9,7 @@ on:
     branches: [main]
     tags: ["v*.*.*"]
   schedule:
-    # Rebuilds :latest weekly even with no code change, to pick up patches to the python:3.12-slim base.
+    # Rebuilds :latest weekly even with no code change, to pick up patches to the python:3.13-slim base.
     - cron: "23 5 * * 1"
   workflow_dispatch:
 
