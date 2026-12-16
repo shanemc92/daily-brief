@@ -13,6 +13,7 @@ import argparse
 import base64
 import calendar
 import contextlib
+import difflib
 import hashlib
 import hmac
 import html
@@ -43,55 +44,136 @@ try:
 except ImportError:
     fcntl = None
 
-CONFIG = os.environ.get("CONFIG_DIR", "/config")
-DATA = os.environ.get("DATA_DIR", "/data")
-REPORTS = os.environ.get("REPORT_DIR", "/reports")
-OLLAMA = os.environ.get("OLLAMA_URL", "http://ollama:11434").rstrip("/")
-MODEL = os.environ.get("MODEL", "qwen2.5:3b")
-WINDOW_H = int(os.environ.get("WINDOW_HOURS", "24"))
-PER_FEED = int(os.environ.get("MAX_PER_FEED", "25"))
-MAX_ITEMS = int(os.environ.get("MAX_ITEMS", "400"))
-MIN_SCORE = int(os.environ.get("MIN_SCORE", "2"))
-PAPER = os.environ.get("PAPER_NAME", "The Daily Brief")
-TZ = ZoneInfo(os.environ.get("TZ", "UTC"))
-HC_URL = os.environ.get("HC_URL", "")
-SCHEDULE = os.environ.get("SCHEDULE", "")
-RUN_ON_START = os.environ.get("RUN_ON_START", "0") == "1"
-NTFY_URL = os.environ.get("NTFY_URL", "").rstrip("/")
-NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
-NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "")
-BASE_URL = os.environ.get("REPORT_BASE_URL", "").rstrip("/")
-S3_BUCKET = os.environ.get("S3_BUCKET", "")
-S3_ENDPOINT = os.environ.get("S3_ENDPOINT", "").rstrip("/")   # empty = AWS; set for MinIO, R2, Backblaze...
-S3_REGION = os.environ.get("S3_REGION", "") or "us-east-1"
-S3_ACCESS_KEY = os.environ.get("S3_ACCESS_KEY", "")
-S3_SECRET_KEY = os.environ.get("S3_SECRET_KEY", "")
-S3_KEY = os.environ.get("S3_KEY", "") or "index.html"           # the one object every edition overwrites
-S3_PATH_STYLE = os.environ.get("S3_PATH_STYLE", "")             # "1"/"0" to force; empty = automatic
-S3_PUBLIC_URL = os.environ.get("S3_PUBLIC_URL", "").rstrip("/")  # where the object is served, for the ntfy link
-THRESHOLD = float(os.environ.get("DEDUPE_THRESHOLD", "0.35"))
-BOOST = float(os.environ.get("COVERAGE_BOOST", "0.5"))
-OLD_EXTRA = float(os.environ.get("REPEAT_MARGIN", "0.10"))
-FEED_ALERTS = os.environ.get("FEED_ALERTS", "1") != "0"                    # ntfy when a feed starts failing / is back
-FEED_ALERT_AFTER = max(1, int(os.environ.get("FEED_ALERT_AFTER", "1")))   # failed runs in a row before the first alert
-HIGHLIGHT_DAYS = int(os.environ.get("HIGHLIGHT_DAYS", "7"))
-MAX_TIPS = int(os.environ.get("MAX_TIPS", "2"))
-LIGHT_RELIEF = os.environ.get("LIGHT_RELIEF", "1") != "0"   # a joke and a brainteaser at the bottom
-JOKE_URL = os.environ.get("JOKE_URL", "").strip()            # a day's joke page, YYYY-MM-DD stands for the date; empty = built-in jokes
-WORD_URL = os.environ.get("WORD_URL", "").strip()            # e.g. https://www.dictionary.com/word-of-the-day; empty = no word of the day
-PUZZLE_URL = os.environ.get("PUZZLE_URL", "").strip()        # daily puzzle page of dailybrainchallenge.org; empty = built-in
-COMIC_FEED = os.environ.get("COMIC_FEED", "").strip()      # e.g. https://xkcd.com/atom.xml, empty = no comic
-PRIORITY_BOOST = float(os.environ.get("PRIORITY_BOOST", "2"))  # rank bonus for a story that mentions a "## Priority" keyword
-MAX_STORIES = int(os.environ.get("MAX_STORIES", "30"))
-FLASH_FEED = os.environ.get("FLASH_FEED", "").strip()          # ONE feed polled between editions: each new item is pushed to ntfy at once; empty = off
-FLASH_EVERY = max(10, int(os.environ.get("FLASH_EVERY", "60")))  # minutes between flash checks
-FLASH_FAIL_AFTER = max(3, round(360 / FLASH_EVERY))           # failed checks in a row (about 6 hours) before "flash feed down"
-FLASH_MAX = 5                                                  # separate messages per check; more than that goes out as one summary
-EPSS = os.environ.get("EPSS", "1") != "0"                      # exploit-likelihood chips beside CVEs (FIRST EPSS: public, no key)
-EPSS_URL = os.environ.get("EPSS_URL", "https://api.first.org/data/v1/epss").strip()
-PATCH_TUESDAY = os.environ.get("PATCH_TUESDAY", "1") != "0"   # a banner around Microsoft's monthly security release
-CVE_SPLIT = [x.strip() for x in os.environ.get("CVE_SPLIT", "").split("|") if x.strip()]  # "Vulnerabilities|Security News"
-GROUP_SECTIONS = os.environ.get("GROUP_SECTIONS", "1") != "0"  # the stories after the two leads, one block per section (0 = one ranked grid)
+CONFIG = os.environ.get("CONFIG_DIR", "").strip() or "/config"
+
+
+# ---------- settings ----------
+# Every option can be set in three places. A real environment variable (compose `environment:`, or .env passed in with
+# env_file) wins, then NAME=value in config/settings.env, then the built-in default shown here. Blank counts as unset.
+
+def _warn(msg):
+    print(f"warning: {msg}", flush=True)
+
+
+def _read_settings_file(path):
+    """config/settings.env: NAME=value per line, # comments, optional quotes. Returns {NAME: value}."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for n, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, val = line.partition("=")
+        key = key.strip()
+        key = key[7:].strip() if key.startswith("export ") else key
+        if not sep or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+            _warn(f"settings.env line {n} ignored (write NAME=value)")
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+            val = val[1:-1]
+        else:
+            val = re.sub(r"\s+#.*$", "", val)  # a trailing "# comment"
+        out[key] = val
+    return out
+
+
+SETTINGS_FILE = _read_settings_file(os.path.join(CONFIG, "settings.env"))
+for _k, _v in SETTINGS_FILE.items():
+    if not os.environ.get(_k, "").strip():
+        os.environ[_k] = _v
+KNOWN_SETTINGS = {"CONFIG_DIR"}
+# Host-side names that .env also carries for docker compose; they mean nothing to the app and are not errors.
+COMPOSE_SETTINGS = {"PUID", "PGID", "REPORTS_DIR", "OLLAMA_CPUS", "OLLAMA_MEM"}
+
+
+def _raw(name):
+    KNOWN_SETTINGS.add(name)
+    return os.environ.get(name, "").strip()
+
+
+def text(name, default=""):
+    return _raw(name) or default
+
+
+def flag(name, default=True):
+    """1/true/yes/on or 0/false/no/off."""
+    v = _raw(name).lower()
+    return default if not v else v not in ("0", "false", "no", "off")
+
+
+def number(name, default, lo=None, hi=None):
+    """An int (or a float when the default is one), kept inside lo..hi with a warning when it was outside."""
+    v = _raw(name)
+    if not v:
+        return default
+    try:
+        n = type(default)(v)
+    except ValueError:
+        sys.exit(f"{name}={v!r} is not a {'whole number' if isinstance(default, int) else 'number'}")
+    if lo is not None and n < lo:
+        _warn(f"{name}={v} is below the minimum {lo}, using {lo}")
+        n = lo
+    if hi is not None and n > hi:
+        _warn(f"{name}={v} is above the maximum {hi}, using {hi}")
+        n = hi
+    return n
+
+
+DATA = text("DATA_DIR", "/data")
+REPORTS = text("REPORT_DIR", "/reports")
+OLLAMA = text("OLLAMA_URL", "http://ollama:11434").rstrip("/")
+MODEL = text("MODEL", "qwen2.5:3b")
+WINDOW_H = number("WINDOW_HOURS", 24, lo=1)
+PER_FEED = number("MAX_PER_FEED", 25, lo=1)
+MAX_ITEMS = number("MAX_ITEMS", 400, lo=1)
+MIN_SCORE = number("MIN_SCORE", 2, lo=1, hi=5)
+PAPER = text("PAPER_NAME", "The Daily Brief")
+TZ = ZoneInfo(text("TZ", "UTC"))
+HC_URL = text("HC_URL")
+SCHEDULE = text("SCHEDULE")
+RUN_ON_START = flag("RUN_ON_START", False)
+NTFY_URL = text("NTFY_URL").rstrip("/")
+NTFY_TOPIC = text("NTFY_TOPIC")
+NTFY_TOKEN = text("NTFY_TOKEN")
+BASE_URL = text("REPORT_BASE_URL").rstrip("/")
+S3_BUCKET = text("S3_BUCKET")
+S3_ENDPOINT = text("S3_ENDPOINT").rstrip("/")   # empty = AWS; set for MinIO, R2, Backblaze...
+S3_REGION = text("S3_REGION", "us-east-1")
+S3_ACCESS_KEY = text("S3_ACCESS_KEY")
+S3_SECRET_KEY = text("S3_SECRET_KEY")
+S3_KEY = text("S3_KEY", "index.html")           # the one object every edition overwrites
+S3_PATH_STYLE = text("S3_PATH_STYLE")           # "1"/"0" to force; empty = automatic
+S3_PUBLIC_URL = text("S3_PUBLIC_URL").rstrip("/")  # where the object is served, for the ntfy link
+THRESHOLD = number("DEDUPE_THRESHOLD", 0.35, lo=0.0, hi=1.0)
+BOOST = number("COVERAGE_BOOST", 0.5, lo=0.0)
+OLD_EXTRA = number("REPEAT_MARGIN", 0.10, lo=0.0)
+FEED_ALERTS = flag("FEED_ALERTS")                           # ntfy when a feed starts failing / is back
+FEED_ALERT_AFTER = number("FEED_ALERT_AFTER", 1, lo=1)     # failed runs in a row before the first alert
+HIGHLIGHT_DAYS = number("HIGHLIGHT_DAYS", 7, lo=1)
+MAX_TIPS = number("MAX_TIPS", 2, lo=0)
+MIN_TIPS = number("MIN_TIPS", 0, lo=0)                     # fewest tips: short of it, looser "how-to" items fill in
+LIGHT_RELIEF = flag("LIGHT_RELIEF")                        # a joke and a brainteaser at the bottom
+JOKE_URL = text("JOKE_URL")                                # a day's joke page, YYYY-MM-DD stands for the date; empty = built-in jokes
+WORD_URL = text("WORD_URL")                                # e.g. https://www.dictionary.com/word-of-the-day; empty = no word of the day
+PUZZLE_URL = text("PUZZLE_URL")                            # daily puzzle page of dailybrainchallenge.org; empty = built-in
+COMIC_FEED = text("COMIC_FEED")                            # e.g. https://xkcd.com/atom.xml, empty = no comic
+PRIORITY_BOOST = number("PRIORITY_BOOST", 2.0, lo=0.0)     # rank bonus for a story that mentions a "## Priority" keyword
+MAX_STORIES = number("MAX_STORIES", 30, lo=1)
+MIN_STORIES = number("MIN_STORIES", 0, lo=0)               # fewest stories: short of it, the best below-MIN_SCORE items fill in
+FLASH_FEED = text("FLASH_FEED")                            # ONE feed polled between editions: each new item is pushed to ntfy at once; empty = off
+FLASH_EVERY = number("FLASH_EVERY", 60, lo=10)             # minutes between flash checks
+FLASH_FAIL_AFTER = max(3, round(360 / FLASH_EVERY))        # failed checks in a row (about 6 hours) before "flash feed down"
+FLASH_MAX = 5                                              # separate messages per check; more than that goes out as one summary
+EPSS = flag("EPSS")                                        # exploit-likelihood chips beside CVEs (FIRST EPSS: public, no key)
+EPSS_URL = text("EPSS_URL", "https://api.first.org/data/v1/epss")
+PATCH_TUESDAY = flag("PATCH_TUESDAY")                      # a banner around Microsoft's monthly security release
+CVE_SPLIT = [x.strip() for x in text("CVE_SPLIT").split("|") if x.strip()]  # "Vulnerabilities|Security News"
+GROUP_SECTIONS = flag("GROUP_SECTIONS")                    # the stories after the two leads, one block per section (0 = one ranked grid)
 
 
 def parse_shares(raw):
@@ -106,16 +188,16 @@ def parse_shares(raw):
 
 # Share of MAX_STORIES per section (percent), so one busy section cannot fill the whole edition. Names are the
 # '## Headings' of interests.md. Sections not listed share what is left. A share nobody fills flows to the best of the rest.
-SECTION_SHARE = parse_shares(os.environ.get("SECTION_SHARE", ""))
+SECTION_SHARE = parse_shares(text("SECTION_SHARE"))
 # SECTION_MIN="Tech News:4": at least this many stories from a section when the day has any to give. A section that comes
 # up short gets a second, section-only look at the items from feeds hinted for it ("url | Tech News" in feeds.txt).
-SECTION_MIN = parse_shares(os.environ.get("SECTION_MIN", ""))
+SECTION_MIN = parse_shares(text("SECTION_MIN"))
 RESCUE_TRIES = 12  # most items re-asked per short section, so a quiet day costs about a minute more at most
 KIND_PENALTY = {"news": 0.0, "analysis": 0.0, "tip": -2.0, "howto": -2.0, "promo": -4.0}
 CRITICAL_BONUS = 100.0   # an exploited remote-code-execution story always outranks everything else
-NUM_THREAD = int(os.environ.get("NUM_THREAD", "2"))
-NUM_CTX = int(os.environ.get("NUM_CTX", "2048"))
-KEEP_ALIVE = os.environ.get("KEEP_ALIVE", "1m")
+NUM_THREAD = number("NUM_THREAD", 2, lo=1)
+NUM_CTX = number("NUM_CTX", 2048, lo=256)
+KEEP_ALIVE = text("KEEP_ALIVE", "1m")
 MB = 1024 * 1024
 MAX_BYTES = 5 * MB
 FETCH_DEADLINE = 45        # seconds for one whole feed download (timeout= alone only limits each read)
@@ -124,7 +206,31 @@ FETCH_HOST_SLOTS = 2       # downloads from one host at the same time (several f
 RETRY_AFTER_MAX = 10       # longest Retry-After we will wait for (seconds)
 # A contact URL matters: some feed hosts (Sophos) stall a bare "name/version (+text)" agent until it times out.
 # Put your own contact in USER_AGENT if you like, e.g. "daily-brief/1.1 (+https://example.com/you)".
-UA = os.environ.get("USER_AGENT", "").strip() or "daily-brief/1.1 (+https://github.com/shanemc92/daily-brief)"
+UA = text("USER_AGENT", "daily-brief/1.1 (+https://github.com/shanemc92/daily-brief)")
+
+
+def check_settings():
+    """Catch a typo or a min above its max at start-up, with a plain message, instead of a puzzling report."""
+    global MIN_STORIES, MIN_TIPS
+    for key in SETTINGS_FILE:
+        if key in COMPOSE_SETTINGS:
+            _warn(f"settings.env: {key} belongs in .env (it is a docker compose setting), it does nothing here")
+        elif key not in KNOWN_SETTINGS:
+            near = difflib.get_close_matches(key, KNOWN_SETTINGS, n=1)
+            _warn(f"settings.env: unknown setting {key}" + (f", did you mean {near[0]}?" if near else ""))
+    if MIN_STORIES > MAX_STORIES:
+        _warn(f"MIN_STORIES={MIN_STORIES} is above MAX_STORIES={MAX_STORIES}, using {MAX_STORIES}")
+        MIN_STORIES = MAX_STORIES
+    if MIN_TIPS > MAX_TIPS:
+        _warn(f"MIN_TIPS={MIN_TIPS} is above MAX_TIPS={MAX_TIPS}, using {MAX_TIPS}")
+        MIN_TIPS = MAX_TIPS
+    if sum(SECTION_SHARE.values()) > 100:
+        _warn(f"SECTION_SHARE adds up to {sum(SECTION_SHARE.values())}%, more than 100")
+    if sum(SECTION_MIN.values()) > MAX_STORIES:
+        _warn(f"SECTION_MIN adds up to {sum(SECTION_MIN.values())} stories, more than MAX_STORIES={MAX_STORIES}")
+
+
+check_settings()
 FEED_ACCEPT = "application/atom+xml, application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
 NONE = "none of these"
 IGNORE = []
@@ -326,6 +432,7 @@ def open_db(memory=False):
     )
     db.execute(  # flash alerts already pushed: a hash of the item link, plus one 'feed:<hash>' marker per flash feed
         """CREATE TABLE IF NOT EXISTS flash(key TEXT PRIMARY KEY, title TEXT, first TEXT)""")
+    db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")  # the edition counter lives here
     cols = {r[1] for r in db.execute("PRAGMA table_info(items)")}
     if "edition" not in cols:  # v1 database: one report per day
         db.execute("ALTER TABLE items ADD COLUMN edition TEXT")
@@ -1464,14 +1571,17 @@ def relief_html(comic, fun, word=None):
     return '<section class="relief"><h2 class="sec">Entertainment</h2>' + "".join(parts) + "</section>"
 
 
-def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=None, fun=None, word=None, note=""):
+def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=None, fun=None, word=None, note="", number=None):
     """rows: this run's kept stories. Return (html, story_count, lead_title), or None if empty."""
     # tips: practical how-to / configuration / hardening pieces, lifted out of the ranking, best few at the bottom.
     # The model must call it a tip AND the wording must look like one, so plain news never lands here.
     def is_tip(r):
         return r.get("kind") in ("tip", "howto") and not r.get("critical") and TIP_RE.search(r["title"] + " " + r["summary"])
-    tips = sorted((r for r in rows if is_tip(r)),
-                  key=lambda r: (r.get("kind") == "tip", r["score"], r["published"]), reverse=True)[:MAX_TIPS]
+    tip_order = lambda r: (r.get("kind") == "tip", r["score"], r["published"])
+    tips = sorted((r for r in rows if is_tip(r)), key=tip_order, reverse=True)[:MAX_TIPS]
+    if len(tips) < MIN_TIPS:  # MIN_TIPS: short of it, the model's own tip/howto items fill in even if the wording is plain
+        loose = (r for r in rows if r not in tips and r.get("kind") in ("tip", "howto") and not r.get("critical"))
+        tips += sorted(loose, key=tip_order, reverse=True)[:MIN_TIPS - len(tips)]
     rows = [r for r in rows if r not in tips]
     tips_html = ('<section class="tips"><h2 class="sec">Tips of the day</h2><div class="rank">'
                  + "".join(story(t) for t in tips) + "</div></section>") if tips else ""
@@ -1487,7 +1597,7 @@ def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=No
     rows = pick_stories(ranked, MAX_STORIES)
     rows.sort(key=lambda r: (rank(r), r["published"]), reverse=True)
     if not rows:
-        return _page(note_html(note) + banner(highlights) + tail, len(tips), read, edition, n_feeds, started), 0, ""
+        return _page(note_html(note) + banner(highlights) + tail, len(tips), read, edition, n_feeds, started, number), 0, ""
     lead, rest = rows[0], rows[2:]
     # two big stories side by side, then everything else in the ranked grid
     def big(r):
@@ -1504,13 +1614,19 @@ def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=No
     elif rest:
         body += '<section><h2 class="sec">More stories, ranked</h2><div class="rank">' + "".join(
             story(r) for r in rest) + "</div></section>"
-    return _page(note_html(note) + banner(highlights) + body + tail, len(rows) + len(tips), read, edition, n_feeds, started), len(rows), lead["title"]
+    return _page(note_html(note) + banner(highlights) + body + tail, len(rows) + len(tips), read, edition, n_feeds, started, number), len(rows), lead["title"]
 
 
-def _page(body, n_rows, read, edition, n_feeds, started):
+def next_issue(db):
+    """The number the next report will carry: 1 for the first, then one more each time a report is written."""
+    row = db.execute("SELECT value FROM meta WHERE key='issue'").fetchone()
+    return int(row[0]) + 1 if row and str(row[0]).isdigit() else 1
+
+
+def _page(body, n_rows, read, edition, n_feeds, started, number=None):
     return Template(PAGE).substitute(
         paper=esc(PAPER), iso=edition[:10], long_date=f"{started:%A, %d %B %Y}",
-        edition=f"{edition_name(started)} Edition &middot; No. {started.timetuple().tm_yday}",
+        edition=f"{edition_name(started)} Edition" + (f" &middot; No. {number:03d}" if number else ""),
         body=body,
         counts=f"{n_rows} stories from {read} items &middot; {n_feeds} feed{'s' if n_feeds != 1 else ''}",
         model=esc(MODEL),
@@ -1534,27 +1650,32 @@ def write_report(text, edition):
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src '@@HASH@@'">
 <meta name="referrer" content="no-referrer">
 <title>$paper - $iso</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhhMWMxYyIvPjxyZWN0IHg9IjYiIHk9IjYiIHdpZHRoPSIyMCIgaGVpZ2h0PSI0LjUiIHJ4PSIuOCIgZmlsbD0iI2Y0ZjBlNiIvPjxyZWN0IHg9IjYiIHk9IjEzLjUiIHdpZHRoPSI4LjUiIGhlaWdodD0iNi41IiBmaWxsPSIjZjRmMGU2Ii8+PHBhdGggZD0iTTE3LjUgMTQuNGg4LjVNMTcuNSAxNy40aDguNU0xNy41IDIwLjRoOC41TTYgMjMuOWgyME02IDI3aDEzIiBzdHJva2U9IiNmNGYwZTYiIHN0cm9rZS13aWR0aD0iMS43Ii8+PC9zdmc+">
+<script>@@JS@@</script>
 <style>
-:root{--paper:#f4f0e6;--ink:#1c1b18;--muted:#6b665a;--rule:#1c1b18;--soft:#bfb8a5;--accent:#8a1c1c}
+:root{--paper:#f4f0e6;--ink:#1c1b18;--muted:#6b665a;--rule:#1c1b18;--soft:#bfb8a5;--accent:#8a1c1c;--panel:#ebe5d4;--body:#33312b;--on-accent:#fff}
+:root[data-theme=dark]{color-scheme:dark;--paper:#000;--ink:#ececec;--muted:#9b9b9b;--rule:#b8b8b8;--soft:#3a3a3a;--accent:#ff6b5e;--panel:#111;--body:#cfcfcf;--on-accent:#000}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 Georgia,"Times New Roman",serif}
 .page{max-width:1120px;margin:0 auto;padding:22px 28px 40px}
-.masthead{text-align:center;border-bottom:4px double var(--rule);padding-bottom:10px}
-.masthead h1{margin:0;font-size:clamp(2.2rem,7vw,4.6rem);font-weight:700;letter-spacing:.01em;font-variant:small-caps;line-height:1.05}
+.masthead{position:relative;text-align:center;border-bottom:4px double var(--rule);padding-bottom:10px}
+#mode{position:absolute;top:0;right:0;font:600 .68rem/1.4 Arial,Helvetica,sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;border:1px solid var(--soft);background:transparent;color:var(--muted);cursor:pointer}
+#mode:hover{color:var(--accent);border-color:var(--accent)}
+html:not([data-theme]) #mode{display:none}
+.masthead h1{margin:0;padding-top:16px;font-size:clamp(2.2rem,7vw,4.6rem);font-weight:700;letter-spacing:.01em;font-variant:small-caps;line-height:1.05}
 .dateline{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;padding:4px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);font-size:.74rem;letter-spacing:.09em;text-transform:uppercase}
 a{color:inherit;text-decoration:none}
 a:hover{text-decoration:underline}
 .kicker{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:2px}
-.banner{margin:14px 0 0;padding:7px 12px;border:1px solid var(--rule);border-left:5px solid var(--accent);background:#ebe5d4;font-size:.86rem;line-height:1.5}
+.banner{margin:14px 0 0;padding:7px 12px;border:1px solid var(--rule);border-left:5px solid var(--accent);background:var(--panel);font-size:.86rem;line-height:1.5}
 .banner .tag{font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:2px}
 .banner ul{margin:0;padding:0;list-style:none}
 .banner li{padding:1px 0}
 .banner .when{color:var(--muted);font-size:.74rem;font-style:italic;margin-left:4px}
-.alert{background:var(--accent);color:#fff;padding:1px 6px;margin-right:4px;letter-spacing:.1em}
+.alert{background:var(--accent);color:var(--on-accent);padding:1px 6px;margin-right:4px;letter-spacing:.1em}
 .relief figure{margin:0 0 20px;text-align:center}
 .relief img{max-width:100%;height:auto;border:1px solid var(--soft);background:#fff}
 .relief figcaption{max-width:720px;margin:8px auto 0;font-size:.8rem;color:var(--muted);font-style:italic}
@@ -1562,7 +1683,7 @@ a:hover{text-decoration:underline}
 .pair>div+div{border-left:1px solid var(--soft);padding-left:28px}
 .pair.solo{grid-template-columns:1fr}
 .relief p{margin:.25rem 0 0;font-size:.98rem}
-.relief .a{font-style:italic;color:#33312b}
+.relief .a{font-style:italic;color:var(--body)}
 .word{border-top:1px solid var(--soft);margin-top:18px;padding-top:12px}
 .word .hw{font-size:1.2rem}
 .word .pron{color:var(--muted);font-size:.9rem;margin:0 .35em}
@@ -1576,7 +1697,7 @@ a:hover{text-decoration:underline}
 .cves{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}
 .chip{font:600 .68rem/1.4 Arial,Helvetica,sans-serif;letter-spacing:.03em;padding:1px 6px;border:1px solid var(--soft);color:var(--muted)}
 .chip.mid{border-color:var(--accent);color:var(--accent)}
-.chip.hi{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip.hi{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .chip:hover{text-decoration:underline}
 .banner+.banner{margin-top:8px}
 .also{font-size:.74rem;color:var(--muted);margin-top:8px;padding-top:4px;border-top:1px dotted var(--soft);line-height:1.4}
@@ -1588,7 +1709,7 @@ a:hover{text-decoration:underline}
 .lead+.lead{border-left:1px solid var(--soft);padding-left:28px}
 .lead p{font-size:1rem;margin:.5rem 0 0}
 .story h3{margin:0;font-size:1.12rem;line-height:1.22}
-.story p{margin:.3rem 0 0;font-size:.93rem;color:#33312b}
+.story p{margin:.3rem 0 0;font-size:.93rem;color:var(--body)}
 section{padding-top:20px}
 .sec{margin:0 0 12px;font-size:1.25rem;font-variant:small-caps;letter-spacing:.06em;border-top:3px solid var(--rule);border-bottom:1px solid var(--rule);padding:4px 0}
 .grp{padding-top:14px}
@@ -1599,15 +1720,27 @@ section{padding-top:20px}
 footer{margin-top:28px;padding-top:8px;border-top:4px double var(--rule);font-size:.74rem;color:var(--muted);text-align:center;letter-spacing:.05em}
 @media(max-width:900px){.rank{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:700px){.pair{grid-template-columns:1fr}.pair>div+div{border-left:0;padding-left:0;border-top:1px solid var(--soft);margin-top:14px;padding-top:12px}.front{grid-template-columns:1fr}.lead+.lead{border-left:0;padding-left:0;border-top:1px solid var(--rule);margin-top:16px;padding-top:16px}.rank{grid-template-columns:1fr}.page{padding:16px}}
-@media print{body{background:#fff;font-size:12px}details:not([open])>*:not(summary){display:none}.page{padding:0}a{text-decoration:none}}
+@media print{:root,:root[data-theme=dark]{--paper:#fff;--ink:#1c1b18;--muted:#6b665a;--rule:#1c1b18;--soft:#bfb8a5;--accent:#8a1c1c;--panel:#ebe5d4;--body:#33312b;--on-accent:#fff}#mode{display:none}body{background:#fff;font-size:12px}details:not([open])>*:not(summary){display:none}.page{padding:0}a{text-decoration:none}}
 </style></head>
 <body><div class="page">
-<header class="masthead"><h1>$paper</h1>
+<header class="masthead"><button id="mode" type="button" aria-pressed="false">Dark mode</button><h1>$paper</h1>
 <div class="dateline"><span>$long_date</span><span>$counts</span><span>$edition</span></div></header>
 $body
 <footer>Selected on this machine by $model. No external requests, no tracking.</footer>
 </div></body></html>
 """
+
+# One small inline script remembers the light/dark choice. The page's CSP allows exactly this script, by hash, and nothing else.
+THEME_JS = (
+    '(function(){var d=document.documentElement,k="daily-brief-theme",s=null;try{s=localStorage.getItem(k)}catch(e){}'
+    'function set(t){d.setAttribute("data-theme",t);var b=document.getElementById("mode");'
+    'if(b){b.setAttribute("aria-pressed",t==="dark"?"true":"false");b.textContent=t==="dark"?"Light mode":"Dark mode"}}'
+    'set(s==="dark"||s==="light"?s:(window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));'
+    'document.addEventListener("DOMContentLoaded",function(){set(d.getAttribute("data-theme"));'
+    'document.getElementById("mode").addEventListener("click",function(){var t=d.getAttribute("data-theme")==="dark"?"light":"dark";'
+    'set(t);try{localStorage.setItem(k,t)}catch(e){}})})})();')
+PAGE = PAGE.replace("@@JS@@", THEME_JS).replace(
+    "@@HASH@@", "sha256-" + base64.b64encode(hashlib.sha256(THEME_JS.encode()).digest()).decode())
 
 
 # ---------- optional S3 upload ----------
@@ -1723,7 +1856,8 @@ def run(redo=False, day=None):
         log(f"{len(items)} new items -> {len(todo)} stories ({repeats} repeats of earlier editions skipped), "
             f"judging with {MODEL}")
         system, schema = build_prompt(sections)
-        fails, kept, passed_over = 0, [], []
+        fails, kept, passed_over, weak = 0, [], [], []
+        judging_since = time.monotonic()
         for n, new in enumerate(todo, 1):
             rep = pick_rep(new)
             try:
@@ -1746,21 +1880,31 @@ def run(redo=False, day=None):
                     ", ".join(f"{m['source'][:20]} ({m.get('sim', 'seed')})" for m in new if m is not rep))
             if (section == NONE or score < MIN_SCORE) and rep.get("hint"):
                 passed_over.append(new)  # a hinted feed's item the model waved through: SECTION_MIN may take a second look
-            if section != NONE and score >= MIN_SCORE:
+            if section != NONE and (score >= MIN_SCORE or MIN_STORIES):
                 extra = other_sources(rep, new)
-                kept.append(dict(rep, section=section, score=score, kind=kind, also=extra, n_sources=1 + len(extra),
-                                 critical=crit, priority=matches_priority(new, priority)))
+                row = dict(rep, section=section, score=score, kind=kind, also=extra, n_sources=1 + len(extra),
+                           critical=crit, priority=matches_priority(new, priority))
+                (kept if score >= MIN_SCORE else weak).append(row)  # weak: on-topic but under MIN_SCORE, only for MIN_STORIES
             if n % 25 == 0:
                 log(f"{n}/{len(todo)}")
         rescue_short_sections(db, edition, sections, kept, passed_over, priority)
+        if len(kept) < MIN_STORIES and weak:  # MIN_STORIES: the best of the on-topic items that scored under MIN_SCORE
+            weak.sort(key=lambda r: (r["score"], r["published"]), reverse=True)
+            take = weak[:MIN_STORIES - len(kept)]
+            kept += take
+            log(f"MIN_STORIES={MIN_STORIES}: added {len(take)} story(ies) that scored under {MIN_SCORE}")
         tally = Counter(r["section"] for r in kept)
-        log("judged " + str(len(todo)) + " stories, kept " + str(len(kept)) + ": "
+        took = time.monotonic() - judging_since
+        log(f"judged {len(todo)} stories in {int(took // 60)}m{int(took % 60):02d}s"
+            + (f" ({took / len(todo):.1f}s each, the model is almost all of a run)" if todo else "")
+            + f", kept {len(kept)}: "
             + (", ".join(f"{k} {v}" for k, v in tally.most_common()) or "none")
             + f" (the rest were judged off-topic or scored under {MIN_SCORE})")
         add_epss(kept)
+        number = None if day else next_issue(db)  # a past-day rebuild is not an edition, so it has no number
         result = render(kept, len(items) + ignored, edition, list(sections), len(feeds), started, highlights,
                         None if day else get_comic(health), light_relief(started.date(), joke=get_joke(started.date()), puzzle=get_puzzle(started.date())),
-                        get_word(started.date()), patch_note(started.date()))
+                        get_word(started.date()), patch_note(started.date()), number=number)
         if result is None:
             db.commit()  # the rejections are worth remembering
             log("nothing new matched your interests: no report written, no edition notification sent")
@@ -1769,6 +1913,8 @@ def run(redo=False, day=None):
             return
         page, count, lead_title = result
         path, rel = write_report(page, edition)
+        if number:  # counted only now: a run that wrote nothing does not use up a number
+            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('issue', ?)", (str(number),))
         db.commit()  # after the file exists: a crash in between repeats a story, never loses one
     log(f"wrote {path}")
     if day:
@@ -1983,6 +2129,8 @@ def stop(signum, frame):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--serve", action="store_true",
+                    help="run on SCHEDULE (08:00 when none is set) until stopped; the compose file starts it this way")
     ap.add_argument("--now", action="store_true", help="run once and exit, even if SCHEDULE is set")
     ap.add_argument("--redo", action="store_true",
                     help="re-judge today's items (use after editing interests.md); implies --now")
@@ -2010,8 +2158,8 @@ def main():
     try:
         if args.flash:
             sys.exit(0 if flash_job() else 1)
-        elif SCHEDULE and not (args.now or args.redo or day):
-            serve(parse_schedule(SCHEDULE))
+        elif (SCHEDULE or args.serve) and not (args.now or args.redo or day):
+            serve(parse_schedule(SCHEDULE or "08:00"))
         elif not run_job(args.redo, day):
             sys.exit(1)
     except Shutdown as s:

@@ -120,7 +120,7 @@ if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "sample.html"
     sections = ["Vulnerabilities", "Security News", "Microsoft and Cloud", "Tech News", "Homelab"]
     page, count, lead = digest.render(ROWS, 187, "2026-12-09-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS, comic(),
-                                 digest.light_relief(NOW.date(), joke=JOKE), WORD, digest.patch_note(NOW.date()))
+                                 digest.light_relief(NOW.date(), joke=JOKE), WORD, digest.patch_note(NOW.date()), number=42)
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"wrote {out}: {count} stories, lead: {lead}")

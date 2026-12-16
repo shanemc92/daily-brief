@@ -15,7 +15,8 @@ Your feeds and interests live **outside** the image, in a folder you mount. The 
 ```bash
 git clone https://github.com/shanemc92/daily-brief && cd daily-brief
 cp -r examples/general config        # or examples/security, then edit the three files
-cp .env.example .env                 # set REPORTS_DIR, TZ, SCHEDULE, optional ntfy
+cp examples/settings.env config/     # every option, commented out with its default: uncomment what you change
+cp .env.example .env                 # host paths, timezone, secrets
 mkdir -p data ollama reports && sudo chown 1000:1000 data reports
 docker compose up -d
 docker exec daily-brief python /app/digest.py --now    # run once now (first run downloads the model)
@@ -23,7 +24,7 @@ docker exec daily-brief python /app/digest.py --now    # run once now (first run
 
 Image: `ghcr.io/shanemc92/daily-brief:latest` (amd64 and arm64). To build locally instead: `docker compose up -d --build`.
 
-Dockge: create a stack, paste `compose.yaml` and `.env`, and put your config folder anywhere on the host, pointing `CONFIG_DIR` at it. Absolute host paths work.
+Dockge: create a stack, paste `compose.yaml` and `.env`, and put your config folder anywhere on the host, pointing `CONFIG_DIR` at it. Absolute host paths work. The compose file passes `.env` into the app with `env_file`, which needs Docker Compose 2.24 or newer (Dockge has it).
 
 ## Your config folder
 
@@ -31,11 +32,33 @@ Dockge: create a stack, paste `compose.yaml` and `.env`, and put your config fol
 |---|---|
 | `feeds.txt` | One feed URL per line, `#` comments |
 | `interests.md` | `## Heading` sections tell the model what you want. `## Ignore` lists headline keywords to drop. `## Priority` lists keywords (product names, malware families) that lift a story in the ranking |
+| `settings.env` | Optional. Every behaviour setting as `NAME=value`, with the default and an explanation beside each (copy `examples/settings.env`). See "Settings" |
 | `highlights.txt` | Optional watchlist, `URL \| Label`, for podcasts and the like. Every new item is listed at the top, one per line, bypassing the model and the story cap. The URL must be a feed, not a web page |
 
 Starting points are in `examples/` (`general` and `security`). All three files are re-read on every run. The `.gitignore` excludes `config/`, `data/`, `reports/` and `.env`, so your own settings never get committed.
 
-## Settings (`.env`)
+## Settings
+
+Where a setting can live, strongest first:
+
+1. a real environment variable: compose `environment:`, or `.env` (the compose file hands the whole `.env` to the app)
+2. `NAME=value` in `config/settings.env`
+3. the built-in default (the table below)
+
+A blank value counts as not set. So `.env` keeps the host-level things (timezone, folders, `PUID`, the model container's CPU and memory limits) and the secrets (`NTFY_TOKEN`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`), and `config/settings.env` holds everything about how the brief behaves. `examples/settings.env` lists every option, grouped, commented out with its default. Edit it, restart the container (`docker compose up -d`). The compose file no longer repeats any defaults, so there is one place a default is written down: the code.
+
+An older compose file with a long `environment:` list keeps working, because real variables still win. To tidy it, move those values into `settings.env` and use the new `compose.yaml`.
+
+At start-up the log reports a mistyped name in `settings.env` (`unknown setting MAX_STORYS, did you mean MAX_STORIES?`) and a minimum set above its maximum, which is lowered to the maximum.
+
+**Minimums and maximums**
+
+| Maximum | Minimum | What the minimum does |
+|---|---|---|
+| `MAX_STORIES` (30) | `MIN_STORIES` (0) | Short of it, the best on-topic stories that scored just under `MIN_SCORE` are brought in |
+| `MAX_TIPS` (2) | `MIN_TIPS` (0) | Short of it, looser how-to items the model marked as tips fill in |
+| `SECTION_SHARE` (percent) | `SECTION_MIN` (count) | Reserves slots and gives a short section a second look at its hinted feeds |
+| `MAX_PER_FEED` (25), `MAX_ITEMS` (400) | none | These only cap work; a minimum would not mean anything |
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -55,6 +78,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `MODEL` | `qwen2.5:3b` | Any Ollama model that supports structured output |
 | `WINDOW_HOURS` | `24` | Ignore items older than this. Raise it (48) if you might miss a run |
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
+| `MIN_STORIES` | `0` | Fewest stories. Short of it, the best items that scored under `MIN_SCORE` fill in. `0` = no minimum |
 | `GROUP_SECTIONS` | `1` | After the two lead stories, one block per section (in the order of `interests.md`) instead of one ranked grid. `0` = the flat grid |
 | `CVE_SPLIT` | empty | `Vulnerabilities|Security News`: a hard rule that only stories mentioning a CVE (a number, or the word CVE/CVEs) are in the first section and the rest of the security stories are in the second. See "Grouping by section" |
 | `SECTION_MIN` | empty | At least this many stories from a section when the day has any, e.g. `Tech News:4`. See "Balancing sections" |
@@ -71,6 +95,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `COVERAGE_BOOST` | `0.5` | Rank bonus per extra outlet on the same story (max 3 extra). `0` disables |
 | `REPEAT_MARGIN` | `0.10` | Extra similarity needed to match a story already published in an earlier edition |
 | `MAX_TIPS` | `2` | Most items in "Tips of the day", see below |
+| `MIN_TIPS` | `0` | Fewest tips. Short of it, looser how-to items fill in. `0` = no minimum |
 | `HIGHLIGHT_DAYS` | `7` | Ignore watchlist items older than this |
 | `S3_BUCKET` | empty | Also upload each report to this S3 bucket, always to one object (see below). Empty = off |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | Credentials for the bucket. Keep them in `.env` |
@@ -150,6 +175,7 @@ Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no s
 ## How it behaves
 
 - Each run is an edition. Output: `REPORTS_DIR/YYYY/MM/brief-YYYY-MM-DD-HHMM.html`. Nothing is overwritten.
+- The masthead carries a running edition number, `No. 001`, `No. 002` and so on, kept in the database. A run that writes a report takes the next number. A run with nothing new, a failed run and a `--date` rebuild do not use one, and a rebuild shows no number. Delete `/data/brief.db` and the count starts again at 001.
 - An edition contains only items not seen in an earlier edition, so the evening paper does not repeat the morning one.
 - If nothing new matches your interests, no file is written and no notification is sent.
 - If a run fails (Ollama down, every feed dead, reports folder not writable), you get a high-priority ntfy message. The scheduler keeps going.
@@ -205,6 +231,12 @@ The second look offers the model only that one topic, so it can no longer answer
 ## Exploited remote code execution
 
 When a story reports an RCE-type flaw (remote code execution, command injection, web shell) that is being exploited (in the wild, zero-day, KEV, actively), and says "unauthenticated" or the model agrees that it needs no login, it is marked **Exploited RCE**, always makes the cut, always goes first, bypasses the minimum score, and the ntfy message goes out at high priority with a rotating-light tag. If there are several, they take the top slots in rank order. The wording check is deliberately strict: a vague "exploited flaw" or an unexploited RCE advisory is not promoted by the model alone.
+
+## Dark mode
+
+![The top of the same edition in dark mode: black background, white and grey text, red accents](docs/screenshot-dark.png)
+
+A small **Dark mode** button sits at the top right of every report. It turns the page black with white and grey text and brighter red accents, remembers the choice in the browser (`localStorage`), and starts from the device's light or dark setting until you choose. Printing and PDF export always use the light page. The page's content-security policy allows exactly one inline script, by its hash, and still no other script and no outside request. Without JavaScript the button is hidden and the page stays light.
 
 ## Priority keywords
 

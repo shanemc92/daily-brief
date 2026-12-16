@@ -5,15 +5,18 @@ HTTP server or are patched in, and the model is replaced by a stub.
 
 CI runs this inside the built image (tests/ is mounted, not baked in).
 """
+import base64
 import contextlib
 import email.utils
 import gzip
+import hashlib
 import html
 import http.server
 import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -186,6 +189,21 @@ class TestGrouping(unittest.TestCase):
         page = digest.render([row], 10, "2026-12-12-1000", ["Tech"], 1, datetime.now(digest.TZ))[0]
         self.assertIn('<link rel="icon" href="data:image/svg+xml;base64,', page)
         self.assertIn("img-src data:", page)
+
+    def test_dark_mode_toggle_is_one_hashed_script_and_print_stays_light(self):
+        row = dict(id="1", title="T", link="http://x.test/", source="S", published="2026-12-12T10:00:00+00:00",
+                   summary="", section="Tech", score=4, kind="news", n_sources=1, also=[])
+        page = digest.render([row], 10, "2026-12-12-1000", ["Tech"], 1, datetime.now(digest.TZ))[0]
+        scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+        self.assertEqual(len(scripts), 1)                                     # the one theme script, nothing else
+        digest_b64 = base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode()
+        self.assertIn(f"script-src 'sha256-{digest_b64}'", page)              # the CSP allows exactly that script
+        self.assertNotRegex(page, r"\son(click|load|error)=")                 # no inline handlers
+        self.assertIn('<button id="mode"', page)
+        self.assertIn(":root[data-theme=dark]{", page)
+        self.assertIn("@media print{:root,:root[data-theme=dark]{--paper:#fff", page)   # a dark page still prints light
+        self.assertNotIn("@@", page)
+        self.assertNotIn("$", scripts[0])                                      # Template would choke on a stray $
 
     @staticmethod
     def row(i, section, score, **kw):
@@ -1000,6 +1018,50 @@ class TestRun(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(os.path.join(self.data, "brief.db"))) as db:
             return db.execute("SELECT count(*) FROM items").fetchone()[0]
 
+    def pages(self):
+        out = []
+        for f in self.report_files():
+            with open(f, encoding="utf-8") as fh:
+                out.append(fh.read())
+        return out
+
+    def issue(self):
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(os.path.join(self.data, "brief.db"))) as db:
+            row = db.execute("SELECT value FROM meta WHERE key='issue'").fetchone()
+        return row and row[0]
+
+    def test_editions_are_numbered_from_001_and_only_a_written_report_uses_a_number(self):
+        digest.run()
+        self.assertTrue(any("No. 001" in p for p in self.pages()))
+        self.assertEqual(self.issue(), "1")
+        digest.run()                                      # nothing new: no report, no number used
+        self.assertEqual(self.issue(), "1")
+        self.xml = rss([("A second story", "http://x.test/second", "Something that is new on this run entirely")])
+        digest.run()
+        self.assertTrue(any("No. 002" in p for p in self.pages()))
+        self.assertEqual(self.issue(), "2")
+
+    def test_a_past_day_rebuild_has_no_number_and_does_not_use_one(self):
+        digest.run(day=datetime.now(digest.TZ).date())
+        self.assertTrue(self.pages())
+        self.assertFalse(any("No. 0" in p for p in self.pages()))
+        digest.run()
+        self.assertEqual(self.issue(), "1")
+
+    def test_next_issue_and_the_masthead(self):
+        db = digest.open_db(memory=True)
+        self.assertEqual(digest.next_issue(db), 1)
+        db.execute("INSERT INTO meta(key, value) VALUES('issue', '41')")
+        self.assertEqual(digest.next_issue(db), 42)
+        db.execute("UPDATE meta SET value='junk'")
+        self.assertEqual(digest.next_issue(db), 1)
+        started = datetime(2026, 12, 9, 8, 0, tzinfo=digest.TZ)
+        self.assertIn("Morning Edition &middot; No. 007", digest._page("", 0, 0, "2026-12-09-0800", 1, started, 7))
+        self.assertIn("No. 1234", digest._page("", 0, 0, "2026-12-09-0800", 1, started, 1234))
+        self.assertNotIn("No. ", digest._page("", 0, 0, "2026-12-09-0800", 1, started))
+        db.close()
+
     def test_writes_a_safe_report_once(self):
         digest.run()
         files = self.report_files()
@@ -1522,6 +1584,168 @@ class TestCveSplit(unittest.TestCase):
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=()), "Security News")
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=("Vulnerabilities", "Nope")), "Security News")
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=("vulnerabilities", "security news")), "Vulnerabilities")
+
+
+class TestSettings(unittest.TestCase):
+    def setUp(self):  # the readers register every name they are asked for; keep the test names out of the real set
+        p = mock.patch.object(digest, "KNOWN_SETTINGS", set(digest.KNOWN_SETTINGS))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def file(self, text):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "settings.env")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def test_file_syntax_comments_quotes_and_bad_lines(self):
+        path = self.file('# comment\n\nMAX_STORIES=40\nPAPER_NAME="Daily Cyber Brief"\nMODEL=qwen2.5:3b   # trailing\n'
+                         "export TZ='Europe/Dublin'\nnot a setting\nlower=1\nEMPTY=\n")
+        with mock.patch.object(digest, "_warn") as warn:
+            got = digest._read_settings_file(path)
+        self.assertEqual(got, {"MAX_STORIES": "40", "PAPER_NAME": "Daily Cyber Brief", "MODEL": "qwen2.5:3b",
+                               "TZ": "Europe/Dublin", "EMPTY": ""})
+        self.assertEqual(warn.call_count, 2)                                 # the two malformed lines
+        self.assertEqual(digest._read_settings_file("/no/such/file"), {})
+
+    def test_a_real_variable_beats_the_file_and_blank_counts_as_unset(self):
+        code = ("import digest;print(digest.MAX_STORIES, digest.MIN_SCORE, digest.PAPER, digest.WINDOW_H)")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with open(os.path.join(d, "settings.env"), "w") as f:
+            f.write("MAX_STORIES=40\nMIN_SCORE=3\nPAPER_NAME=From File\nWINDOW_HOURS=48\n")
+        env = dict(os.environ, CONFIG_DIR=d, MAX_STORIES="25", MIN_SCORE="", PAPER_NAME="")
+        env.pop("WINDOW_HOURS", None)
+        out = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.split(), ["25", "3", "From", "File", "48"], out.stderr)
+
+    def test_number_clamps_and_rejects_nonsense(self):
+        with mock.patch.dict(os.environ, {"X_N": "99", "X_F": "0.5", "X_BAD": "lots", "X_LOW": "0"}), \
+                mock.patch.object(digest, "_warn") as warn:
+            self.assertEqual(digest.number("X_N", 5, lo=1, hi=10), 10)
+            self.assertEqual(digest.number("X_LOW", 5, lo=1), 1)
+            self.assertEqual(digest.number("X_F", 1.0, lo=0.0, hi=1.0), 0.5)
+            self.assertEqual(digest.number("X_UNSET", 7, lo=1), 7)
+            with self.assertRaises(SystemExit):
+                digest.number("X_BAD", 5)
+        self.assertEqual(warn.call_count, 2)
+
+    def test_flags(self):
+        with mock.patch.dict(os.environ, {"X_A": "0", "X_B": "off", "X_C": "Yes", "X_D": ""}):
+            self.assertEqual([digest.flag(n) for n in ("X_A", "X_B", "X_C", "X_D")], [False, False, True, True])
+            self.assertFalse(digest.flag("X_D", False))
+
+    def test_startup_check_names_typos_and_clamps_a_min_above_its_max(self):
+        with mock.patch.object(digest, "SETTINGS_FILE", {"MAX_STORYS": "1", "PUID": "1000", "MAX_TIPS": "2"}), \
+                mock.patch.object(digest, "MIN_STORIES", 50), mock.patch.object(digest, "MAX_STORIES", 30), \
+                mock.patch.object(digest, "MIN_TIPS", 5), mock.patch.object(digest, "MAX_TIPS", 2), \
+                mock.patch.object(digest, "SECTION_MIN", {"tech news": 40}), mock.patch.object(digest, "_warn") as warn:
+            digest.check_settings()
+            self.assertEqual((digest.MIN_STORIES, digest.MIN_TIPS), (30, 2))
+        said = " | ".join(c.args[0] for c in warn.call_args_list)
+        self.assertIn("did you mean MAX_STORIES", said)
+        self.assertIn("PUID belongs in .env", said)
+        self.assertIn("SECTION_MIN adds up to 40", said)
+        self.assertNotIn("MAX_TIPS", said.replace("MIN_TIPS=5 is above MAX_TIPS", ""))
+
+
+class TestSettingsDocs(unittest.TestCase):
+    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # read by the app but documented in .env.example (host paths, secrets, TZ) or internal
+    NOT_IN_SETTINGS_FILE = {"CONFIG_DIR", "DATA_DIR", "REPORT_DIR", "TZ", "NTFY_TOKEN", "S3_ACCESS_KEY", "S3_SECRET_KEY",
+                            "OLLAMA_URL", "EPSS_URL"}
+
+    def documented(self, path, commented=True):
+        with open(os.path.join(self.ROOT, path), encoding="utf-8") as f:
+            return set(re.findall(r"^#?([A-Z][A-Z0-9_]+)=", f.read(), re.M))
+
+    def test_every_setting_is_in_the_example_settings_file_and_nothing_else_is(self):
+        in_code = digest.KNOWN_SETTINGS - self.NOT_IN_SETTINGS_FILE
+        in_file = self.documented("examples/settings.env")
+        self.assertEqual(sorted(in_code - in_file), [], "settings the example file does not explain")
+        self.assertEqual(sorted(in_file - in_code), [], "settings the example file lists that the app does not read")
+
+    def test_env_example_holds_only_host_level_things_and_secrets(self):
+        names = self.documented(".env.example")
+        self.assertTrue({"TZ", "PUID", "PGID", "OLLAMA_CPUS", "OLLAMA_MEM", "NTFY_TOKEN", "S3_ACCESS_KEY", "S3_SECRET_KEY"} <= names)
+        self.assertEqual(sorted(names & (digest.KNOWN_SETTINGS - self.NOT_IN_SETTINGS_FILE)), [])   # behaviour lives in settings.env
+
+    def test_the_example_settings_file_parses_cleanly_when_every_line_is_uncommented(self):
+        with open(os.path.join(self.ROOT, "examples", "settings.env"), encoding="utf-8") as f:
+            text = re.sub(r"^#(?=[A-Z][A-Z0-9_]+=)", "", f.read(), flags=re.M)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "settings.env")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        with mock.patch.object(digest, "_warn") as warn:
+            got = digest._read_settings_file(path)
+        warn.assert_not_called()
+        self.assertGreater(len(got), 40)
+
+    def test_compose_passes_env_to_the_app_without_restating_defaults(self):
+        with open(os.path.join(self.ROOT, "compose.yaml"), encoding="utf-8") as f:
+            compose = f.read()
+        self.assertIn("env_file:", compose)
+        self.assertIn('command: ["--serve"]', compose)
+        self.assertNotIn("MIN_SCORE", compose)       # defaults live in the code, not copied into compose
+
+
+class TestMinimums(unittest.TestCase):
+    def row(self, i, kind="news", score=4, **kw):
+        return dict(id=str(i), title=f"Story {i}", link=f"http://x.test/{i}", source="S", section="Tech", score=score,
+                    kind=kind, summary="plain text", published=f"2026-12-15T{i:02d}:00:00+00:00", also=[], n_sources=1, **kw)
+
+    def test_min_tips_fills_in_with_the_models_own_howto_items(self):
+        rows = [self.row(1, "howto", 4), self.row(2, "tip", 3), self.row(3, "news", 5)]   # plain wording: TIP_RE says no
+        page = lambda: digest.render(rows, 10, "2026-12-15-0800", ["Tech"], 1, datetime.now(digest.TZ))[0]
+        with mock.patch.object(digest, "MIN_TIPS", 0), mock.patch.object(digest, "MAX_TIPS", 2):
+            self.assertNotIn("Tips of the day", page())
+        with mock.patch.object(digest, "MIN_TIPS", 2), mock.patch.object(digest, "MAX_TIPS", 3):
+            p = page()
+        tips = p[p.index("Tips of the day"):]
+        self.assertIn("Story 1", tips)
+        self.assertIn("Story 2", tips)
+        self.assertNotIn("Story 3", tips)                                  # news is never a tip, however short the section
+
+    def test_min_stories_adds_the_best_below_threshold_items(self):
+        # judged on-topic at score 1: kept out normally, brought in only to reach MIN_STORIES
+        got = {}
+
+        def fake_classify(system, schema, item):
+            return ("Tech", {"a": 4, "b": 1, "c": 1}[item["id"]], "news", False)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        config, data, reports = (os.path.join(tmp, d) for d in ("config", "data", "reports"))
+        os.makedirs(config)
+        open(os.path.join(config, "feeds.txt"), "w").close()
+        with open(os.path.join(config, "feeds.txt"), "w") as f:
+            f.write("http://feed.test/a\n")
+        with open(os.path.join(config, "interests.md"), "w") as f:
+            f.write("## Tech\nGadgets.\n")
+        when = email.utils.format_datetime(datetime.now(timezone.utc) - timedelta(minutes=1))
+        words = {"a": "Volcano erupts near harbour town", "b": "Chess champion retires after final tournament",
+                 "c": "Library reopens following long renovation"}
+        xml = ('<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>' + "".join(
+            f"<item><title>{words[i]} Item {i}</title><link>http://x.test/{i}</link><description>{words[i]} says the report</description>"
+            f"<pubDate>{when}</pubDate></item>" for i in "abc") + "</channel></rss>")
+        for minimum, expect in ((0, 1), (3, 3)):
+            shutil.rmtree(data, True), shutil.rmtree(reports, True)
+            ids = {"http://x.test/a": "a", "http://x.test/b": "b", "http://x.test/c": "c"}
+            with mock.patch.object(digest, "CONFIG", config), mock.patch.object(digest, "DATA", data), \
+                    mock.patch.object(digest, "REPORTS", reports), mock.patch.object(digest, "MIN_STORIES", minimum), \
+                    mock.patch.object(digest, "fetch", lambda url: feedparser.parse(xml.encode())), \
+                    mock.patch.object(digest, "ensure_model", lambda: None), mock.patch.object(digest, "EPSS", False), \
+                    mock.patch.object(digest, "notify", mock.Mock()), \
+                    mock.patch.object(digest, "classify", lambda s, sc, item: fake_classify(s, sc, dict(item, id=ids[item["link"]]))):
+                digest.run()
+            files = [os.path.join(d, f) for d, _, fs in os.walk(reports) for f in fs]
+            with open(files[0], encoding="utf-8") as fh:
+                page = fh.read()
+            self.assertEqual(sum(f"Item {i}" in page for i in "abc"), expect, minimum)
 
 
 class TestNotifyLinks(unittest.TestCase):

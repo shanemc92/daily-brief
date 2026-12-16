@@ -1,6 +1,6 @@
 # daily-brief stack (Docker Compose / Dockge).
 # Needs in the stack folder: compose.yaml, .env and config/ (feeds.txt, interests.md, highlights.txt).
-# Settings live in .env. Nothing secret belongs in this file.
+# Settings: config/settings.env (behaviour) and .env (host paths, secrets). Nothing secret belongs in this file.
 
 # Docker keeps container logs forever by default. Cap them so a long-lived stack cannot fill the disk.
 x-logging: &logging
@@ -52,52 +52,17 @@ services:
     mem_limit: 512m
     cpu_shares: 128
     pids_limit: 128
-    environment:
-      NUM_THREAD: "${NUM_THREAD:-2}"      # keep equal to OLLAMA_CPUS
-      NUM_CTX: "${NUM_CTX:-2048}"
-      TZ: "${TZ:-UTC}"
-      SCHEDULE: "${SCHEDULE:-08:00}"
-      RUN_ON_START: "${RUN_ON_START:-0}"
-      MODEL: "${MODEL:-qwen2.5:3b}"
-      PAPER_NAME: "${PAPER_NAME:-The Daily Brief}"
-      WINDOW_HOURS: "${WINDOW_HOURS:-24}"
-      MIN_SCORE: "${MIN_SCORE:-2}"
-      MAX_TIPS: "${MAX_TIPS:-2}"
-      HIGHLIGHT_DAYS: "${HIGHLIGHT_DAYS:-7}"
-      MAX_STORIES: "${MAX_STORIES:-30}"
-      SECTION_SHARE: "${SECTION_SHARE:-}"
-      SECTION_MIN: "${SECTION_MIN:-}"
-      PRIORITY_BOOST: "${PRIORITY_BOOST:-2}"
-      COMIC_FEED: "${COMIC_FEED:-}"
-      LIGHT_RELIEF: "${LIGHT_RELIEF:-1}"
-      JOKE_URL: "${JOKE_URL:-}"
-      PUZZLE_URL: "${PUZZLE_URL:-}"
-      WORD_URL: "${WORD_URL:-}"
-      DEDUPE_THRESHOLD: "${DEDUPE_THRESHOLD:-0.35}"
-      COVERAGE_BOOST: "${COVERAGE_BOOST:-0.5}"
-      REPEAT_MARGIN: "${REPEAT_MARGIN:-0.10}"
-      REPORT_BASE_URL: "${REPORT_BASE_URL:-}"
-      NTFY_URL: "${NTFY_URL:-}"
-      NTFY_TOPIC: "${NTFY_TOPIC:-}"
-      NTFY_TOKEN: "${NTFY_TOKEN:-}"
-      HC_URL: "${HC_URL:-}"
-      FEED_ALERTS: "${FEED_ALERTS:-1}"
-      USER_AGENT: "${USER_AGENT:-}"
-      FEED_ALERT_AFTER: "${FEED_ALERT_AFTER:-1}"
-      FLASH_FEED: "${FLASH_FEED:-}"
-      FLASH_EVERY: "${FLASH_EVERY:-60}"
-      EPSS: "${EPSS:-1}"
-      PATCH_TUESDAY: "${PATCH_TUESDAY:-1}"
-      GROUP_SECTIONS: "${GROUP_SECTIONS:-1}"
-      CVE_SPLIT: "${CVE_SPLIT:-}"
-      S3_BUCKET: "${S3_BUCKET:-}"
-      S3_ENDPOINT: "${S3_ENDPOINT:-}"
-      S3_REGION: "${S3_REGION:-us-east-1}"
-      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-}"
-      S3_SECRET_KEY: "${S3_SECRET_KEY:-}"
-      S3_KEY: "${S3_KEY:-index.html}"
-      S3_PATH_STYLE: "${S3_PATH_STYLE:-}"
-      S3_PUBLIC_URL: "${S3_PUBLIC_URL:-}"
+    command: ["--serve"]    # run on SCHEDULE (08:00 unless settings say otherwise) until stopped
+    # Everything in .env reaches the app (settings and secrets such as NTFY_TOKEN). Behaviour settings can also live in
+    # config/settings.env, which is easier to read and sits next to feeds.txt. A value set here or in .env wins over it.
+    env_file:
+      - path: .env
+        required: false     # needs Docker Compose 2.24 or newer (Dockge has it); without a .env the defaults apply
+    environment:            # the container's own paths, whatever host paths .env holds for the volumes below
+      CONFIG_DIR: /config
+      DATA_DIR: /data
+      REPORT_DIR: /reports
+      NUM_THREAD: "${NUM_THREAD:-${OLLAMA_CPUS:-}}"   # follows the model container's CPU limit unless set
     volumes:
       - "${CONFIG_DIR:-./config}:/config:ro"
       - "${DATA_DIR:-./data}:/data"
