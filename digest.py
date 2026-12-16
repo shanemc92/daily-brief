@@ -19,10 +19,12 @@ import html
 import json
 import math
 import os
+import random
 import re
 import signal
 import sqlite3
 import sys
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +36,7 @@ from zoneinfo import ZoneInfo
 
 import feedparser
 import requests
+import urllib3
 
 try:
     import fcntl  # Linux (the container). Not on Windows, where the run lock is simply skipped.
@@ -113,7 +116,12 @@ MB = 1024 * 1024
 MAX_BYTES = 5 * MB
 FETCH_DEADLINE = 45        # seconds for one whole feed download (timeout= alone only limits each read)
 FETCH_WORKERS = 8          # feeds downloaded at the same time
-UA = "daily-brief/1.1 (+personal RSS digest)"
+FETCH_HOST_SLOTS = 2       # downloads from one host at the same time (several feeds on one site would look like a burst)
+RETRY_AFTER_MAX = 10       # longest Retry-After we will wait for (seconds)
+# A contact URL matters: some feed hosts (Sophos) stall a bare "name/version (+text)" agent until it times out.
+# Put your own contact in USER_AGENT if you like, e.g. "daily-brief/1.1 (+https://example.com/you)".
+UA = os.environ.get("USER_AGENT", "").strip() or "daily-brief/1.1 (+https://github.com/shanemc92/daily-brief)"
+FEED_ACCEPT = "application/atom+xml, application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
 NONE = "none of these"
 IGNORE = []
 
@@ -149,7 +157,10 @@ class FeedError(Exception):
 def why(e):
     """Short, secret-free description of a fetch error (str(e) from requests repeats the full URL)."""
     status = getattr(getattr(e, "response", None), "status_code", None)
-    return type(e).__name__ + (f" {status}" if status else "") + (f": {e}" if isinstance(e, FeedError) else "")
+    stalled = isinstance(e, (requests.Timeout, urllib3.exceptions.ReadTimeoutError))
+    return (type(e).__name__ + (f" {status}" if status else "") + (f": {e}" if isinstance(e, FeedError) else "")
+            + (": the host stopped answering (some hosts stall unidentified clients: set USER_AGENT with a contact URL)"
+               if stalled else ""))
 
 
 def ping(suffix=""):
@@ -322,36 +333,77 @@ def save(db, item, edition, section, score):
 
 # ---------- feeds ----------
 
-def download(url, limit=MAX_BYTES, what="feed"):
-    """Download a body. Refuses oversized bodies and servers that drip data forever."""
+_host_slots, _host_lock = {}, threading.Lock()
+
+
+def host_slot(url):
+    """At most FETCH_HOST_SLOTS downloads from one host at a time: ten feeds on one site fetched together look
+    like a burst to a rate limiter, and the shared pool would otherwise send them all at once."""
+    host = (urlparse(url).hostname or "").lower()
+    with _host_lock:
+        return _host_slots.setdefault(host, threading.BoundedSemaphore(FETCH_HOST_SLOTS))
+
+
+def transient(e):
+    """Worth one more try: the connection failed or dropped, or the server said busy / try again later."""
+    if isinstance(e, requests.exceptions.SSLError):
+        return False                                   # a bad certificate will not fix itself in a second
+    if isinstance(e, (requests.ConnectionError, urllib3.exceptions.ProtocolError)):
+        return True                                    # includes ConnectTimeout; a ReadTimeout is not retried
+    return isinstance(e, requests.HTTPError) and getattr(e.response, "status_code", 0) in (429, 500, 502, 503, 504)
+
+
+def retry_wait(e):
+    """Seconds to wait before the retry: the server's Retry-After when it sent one (capped), else a short jittered pause."""
+    after = (getattr(getattr(e, "response", None), "headers", None) or {}).get("Retry-After", "")
+    if after.strip().isdigit():
+        return min(int(after), RETRY_AFTER_MAX)
+    return 1.0 + random.random()
+
+
+def download(url, limit=MAX_BYTES, what="feed", accept="*/*"):
+    """Download a body. Refuses oversized bodies and servers that drip data forever; retries once on a transient
+    failure (see transient) while the whole job, retry included, stays inside FETCH_DEADLINE."""
     deadline = time.monotonic() + FETCH_DEADLINE
     big = f"{what} larger than {limit // 1048576} MB" if limit >= 1048576 else f"{what} larger than {limit // 1024} KB"
-    with requests.Session() as s:
+    headers = {"User-Agent": UA, "Accept": accept}
+    with host_slot(url), requests.Session() as s:
         s.max_redirects = 5
-        with s.get(url, headers={"User-Agent": UA}, timeout=20, stream=True) as r:
-            r.raise_for_status()
-            declared = r.headers.get("Content-Length", "")
-            if declared.isdigit() and int(declared) > limit:
+        for attempt in (1, 2):
+            try:
+                return _get(s, url, headers, limit, big, what, deadline)
+            except Exception as e:
+                wait = retry_wait(e)
+                if attempt == 2 or not transient(e) or time.monotonic() + wait + 8 > deadline:
+                    raise
+                time.sleep(wait)
+
+
+def _get(s, url, headers, limit, big, what, deadline):
+    with s.get(url, headers=headers, timeout=20, stream=True) as r:
+        r.raise_for_status()
+        declared = r.headers.get("Content-Length", "")
+        if declared.isdigit() and int(declared) > limit:
+            raise FeedError(big)
+        buf = bytearray()
+        # read1 returns as soon as ANY data has arrived (iter_content waits for the whole chunk, so a
+        # server dripping one byte at a time would sit past the deadline). It decodes gzip, so a
+        # gzip bomb is measured after decompression and hits the size cap too.
+        while True:
+            chunk = r.raw.read1(65536, decode_content=True)
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > limit:
                 raise FeedError(big)
-            buf = bytearray()
-            # read1 returns as soon as ANY data has arrived (iter_content waits for the whole chunk, so a
-            # server dripping one byte at a time would sit past the deadline). It decodes gzip, so a
-            # gzip bomb is measured after decompression and hits the size cap too.
-            while True:
-                chunk = r.raw.read1(65536, decode_content=True)
-                if not chunk:
-                    break
-                buf += chunk
-                if len(buf) > limit:
-                    raise FeedError(big)
-                if time.monotonic() > deadline:
-                    raise FeedError(f"{what} took longer than {FETCH_DEADLINE}s")
+            if time.monotonic() > deadline:
+                raise FeedError(f"{what} took longer than {FETCH_DEADLINE}s")
     return bytes(buf)
 
 
 def fetch(url):
     """Download and parse one feed."""
-    return feedparser.parse(download(url))
+    return feedparser.parse(download(url, accept=FEED_ACCEPT))
 
 
 class _Img(HTMLParser):

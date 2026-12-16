@@ -45,6 +45,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `TZ` | `UTC` | Schedule, filenames and report times |
 | `REPORT_BASE_URL` | empty | Public URL that maps to `REPORTS_DIR`. ntfy opens `<base>/YYYY/MM/<file>` |
 | `NTFY_URL` / `NTFY_TOPIC` / `NTFY_TOKEN` | empty | ntfy server, topic, optional bearer token. Empty URL disables notifications |
+| `USER_AGENT` | `daily-brief/1.1 (+https://github.com/shanemc92/daily-brief)` | What every download calls itself. Keep a contact URL in it: some hosts stall an unidentified client until it times out. See "Feed problems" |
 | `FEED_ALERTS` | `1` | ntfy message when a feed starts failing and when it is back. `0` = off. See "Feed problems" |
 | `FEED_ALERT_AFTER` | `1` | Runs in a row a feed must fail before the first alert. Raise to `2` to ignore one-off blips |
 | `FLASH_FEED` | empty | One feed checked between editions: every new item in it is pushed to ntfy at once. See "Flash alerts" |
@@ -96,6 +97,12 @@ A feed that cannot be read (HTTP error, timeout, too large, or a page that is no
 - `FEED_ALERT_AFTER=2` waits for two failed runs in a row, so a single timeout stays quiet. Nothing is sent for a past-day rebuild with `--date`.
 - `FEED_ALERTS=0` turns the messages off. They need `NTFY_URL` and `NTFY_TOPIC`, like every notification.
 - If every feed fails (for example the network is down) the run itself fails and you get the "run failed" message instead.
+
+How downloads behave, so fewer feeds fail in the first place:
+
+- Every request names itself (`USER_AGENT`, with a contact URL) and says it wants a feed (`Accept: application/rss+xml, application/atom+xml, ...`). Some hosts, Sophos for one, stall a nameless client until it times out. Such a timeout is reported with a hint to check `USER_AGENT`.
+- A busy server (HTTP 429, 500, 502, 503, 504) or a dropped connection gets one retry after a short pause, or the server's `Retry-After` (at most 10 seconds). A 403 or 404, a certificate error or a read timeout is not retried. The whole download, retry included, still has to finish inside 45 seconds.
+- At most two downloads run against one host at a time, so ten feeds on one site do not arrive as a burst.
 
 ## Flash alerts
 

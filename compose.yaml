@@ -81,6 +81,7 @@ services:
       NTFY_TOKEN: "${NTFY_TOKEN:-}"
       HC_URL: "${HC_URL:-}"
       FEED_ALERTS: "${FEED_ALERTS:-1}"
+      USER_AGENT: "${USER_AGENT:-}"
       FEED_ALERT_AFTER: "${FEED_ALERT_AFTER:-1}"
       FLASH_FEED: "${FLASH_FEED:-}"
       FLASH_EVERY: "${FLASH_EVERY:-60}"

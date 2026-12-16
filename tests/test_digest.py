@@ -15,6 +15,7 @@ import math
 import os
 import random
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -27,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import digest  # noqa: E402
 import feedparser  # noqa: E402
 import requests  # noqa: E402
+import urllib3  # noqa: E402
 
 
 def rss(items):
@@ -588,11 +590,43 @@ class TestClassify(unittest.TestCase):
 # ---------------------------------------------------------------- downloads
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    hits, seen, active, peak, lock = {}, [], 0, 0, threading.Lock()
+
     def log_message(self, *a):
         pass
 
+    def reply(self, code, body=b"", **headers):
+        self.send_response(code)
+        for k, v in headers.items():
+            self.send_header(k.replace("_", "-"), v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
-        if self.path == "/ok":
+        with Handler.lock:
+            Handler.hits[self.path] = Handler.hits.get(self.path, 0) + 1
+            n = Handler.hits[self.path]
+        if self.path == "/echo":                       # remember what the client sent
+            Handler.seen.append({"ua": self.headers.get("User-Agent"), "accept": self.headers.get("Accept")})
+            self.reply(200, rss([("Hello", "http://x.test/1", "A description that is long enough")]).encode())
+        elif self.path == "/flaky":                    # busy once, then fine
+            self.reply(503) if n == 1 else self.reply(200, rss([("Back", "http://x.test/2", "A description that is long enough")]).encode())
+        elif self.path == "/limited":                  # asked to slow down once
+            self.reply(429, Retry_After="0") if n == 1 else self.reply(200, rss([("Back", "http://x.test/3", "A description that is long enough")]).encode())
+        elif self.path == "/down":
+            self.reply(503)
+        elif self.path == "/forbidden":
+            self.reply(403)
+        elif self.path.startswith("/slow"):            # for counting simultaneous downloads
+            with Handler.lock:
+                Handler.active += 1
+                Handler.peak = max(Handler.peak, Handler.active)
+            time.sleep(0.4)
+            with Handler.lock:
+                Handler.active -= 1
+            self.reply(200, rss([("Slow", "http://x.test/4", "A description that is long enough")]).encode())
+        elif self.path == "/ok":
             body = rss([("Hello", "http://x.test/1", "A description that is long enough")]).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -664,6 +698,68 @@ class TestFetch(unittest.TestCase):
             with self.assertRaises(digest.FeedError):
                 digest.fetch(self.base + "/drip")
             self.assertLess(time.monotonic() - start, 5)
+
+    def test_sends_an_identifying_agent_and_a_feed_accept_header(self):
+        Handler.seen.clear()
+        digest.fetch(self.base + "/echo")
+        self.assertEqual(Handler.seen[-1]["ua"], digest.UA)
+        self.assertIn("https://", digest.UA)                        # a contact URL: some hosts stall agents without one
+        self.assertIn("application/rss+xml", Handler.seen[-1]["accept"])
+        digest.download(self.base + "/echo")                        # not a feed: no feed Accept header
+        self.assertEqual(Handler.seen[-1]["accept"], "*/*")
+
+    def test_the_agent_can_be_set_with_user_agent(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        out = subprocess.run([sys.executable, "-c", "import digest;print(digest.UA)"], capture_output=True, text=True,
+                             cwd=root, env={**os.environ, "USER_AGENT": "  mine/2 (+https://example.com/me)  "}).stdout.strip()
+        self.assertEqual(out, "mine/2 (+https://example.com/me)")
+
+    def test_a_busy_or_rate_limiting_host_gets_one_retry(self):
+        with mock.patch.object(digest.time, "sleep") as slept:
+            self.assertEqual(digest.fetch(self.base + "/flaky").entries[0].title, "Back")
+            self.assertEqual(Handler.hits["/flaky"], 2)
+            self.assertEqual(digest.fetch(self.base + "/limited").entries[0].title, "Back")
+            self.assertEqual(Handler.hits["/limited"], 2)
+            self.assertEqual(slept.call_args_list[-1].args[0], 0)    # Retry-After: 0 honoured, not the jittered pause
+
+    def test_it_retries_only_once_and_never_for_a_permanent_error(self):
+        with mock.patch.object(digest.time, "sleep"):
+            with self.assertRaises(requests.HTTPError):
+                digest.fetch(self.base + "/down")
+            self.assertEqual(Handler.hits["/down"], 2)                # one retry, then the error
+            with self.assertRaises(requests.HTTPError):
+                digest.fetch(self.base + "/forbidden")
+            self.assertEqual(Handler.hits["/forbidden"], 1)           # 403 will not change in a second
+            with self.assertRaises(requests.HTTPError):
+                digest.fetch(self.base + "/404")
+            self.assertEqual(Handler.hits["/404"], 1)
+
+    def test_the_retry_never_runs_past_the_deadline(self):
+        before = Handler.hits.get("/down", 0)
+        with mock.patch.object(digest, "FETCH_DEADLINE", 5), mock.patch.object(digest.time, "sleep") as slept:
+            with self.assertRaises(requests.HTTPError):
+                digest.fetch(self.base + "/down")
+        self.assertEqual(Handler.hits["/down"] - before, 1)           # not enough time left to be worth another go
+        slept.assert_not_called()
+
+    def test_one_host_is_never_hit_by_more_than_its_slots_at_once(self):
+        Handler.peak = 0
+        res = digest.fetch_all([f"{self.base}/slow{i}" for i in range(6)])
+        self.assertTrue(all(r[2] is None for r in res))
+        self.assertLessEqual(Handler.peak, digest.FETCH_HOST_SLOTS)
+        self.assertGreaterEqual(Handler.peak, 1)
+
+    def test_a_stalled_host_gets_a_hint_about_the_user_agent(self):
+        for e in (requests.ReadTimeout("x https://h.test/feed?token=SECRET"), urllib3.exceptions.ReadTimeoutError(None, "u", "x")):
+            msg = digest.why(e)
+            self.assertIn("USER_AGENT", msg)
+            self.assertNotIn("SECRET", msg)
+        self.assertNotIn("USER_AGENT", digest.why(requests.ConnectionError("x")))
+        self.assertTrue(digest.transient(requests.ConnectionError("x")))
+        self.assertTrue(digest.transient(requests.ConnectTimeout("x")))
+        self.assertFalse(digest.transient(requests.ReadTimeout("x")))            # already waited 20s: retrying would not help
+        self.assertFalse(digest.transient(requests.exceptions.SSLError("x")))
+        self.assertFalse(digest.transient(ValueError("x")))
 
     def test_redirect_loop_and_404_are_errors_not_crashes(self):
         res = digest.fetch_all([self.base + "/loop", self.base + "/404", self.base + "/ok"])
