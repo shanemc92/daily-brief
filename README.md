@@ -183,6 +183,10 @@ After the two lead stories the report has one block per section, headed with the
 
 `CVE_SPLIT=Vulnerabilities|Security News` keeps two sections apart where a small model blurs them: a story the model files under either one goes to the first if its headline or summary (or any outlet's that was merged into it) contains a CVE number, and to the second if not. Stories filed anywhere else are left alone.
 
+## Home and away links
+
+With both `REPORT_BASE_URL` (your local copy) and `S3_PUBLIC_URL` (the bucket) set, the edition notification carries two buttons, **Open at home** and **Open away**. Tapping the notification itself opens the home link. With only one of the two set you get a single tap-through link and no buttons. The S3 copy is always the latest edition, so an older notification's away link shows today's report.
+
 ## Balancing sections
 
 Ranking is by score across all sections, so a busy section such as security can fill the whole edition. `SECTION_SHARE` gives each section a percentage of the `MAX_STORIES` slots. With 30 stories, `Security News:40,Vulnerabilities:30,Tech News:20` means 12, 9 and 6 slots, and the remaining 3 go to the best of every other section. A section that cannot fill its slots hands them to the best stories left over, so you never get an empty slot. Names are the `## Headings` in your `interests.md` (case does not matter).

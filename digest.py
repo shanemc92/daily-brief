@@ -175,7 +175,15 @@ def ping(suffix=""):
             pass
 
 
-def notify(title, message, click="", priority=3, tags=None):
+def edition_links(rel):
+    """Buttons for the edition notification when the report can be reached two ways: the local copy (REPORT_BASE_URL,
+    for when you are at home) and the S3 copy (S3_PUBLIC_URL, from anywhere). One way or none needs no buttons."""
+    if BASE_URL and S3_PUBLIC_URL:
+        return [("Open at home", f"{BASE_URL}/{rel}"), ("Open away", S3_PUBLIC_URL)]
+    return []
+
+
+def notify(title, message, click="", priority=3, tags=None, actions=None):
     """Publish to ntfy as JSON (safe for any characters in titles). Never raises. False only when ntfy is
     configured and the delivery failed (so a caller that must not lose a message can try again later)."""
     if not (NTFY_URL and NTFY_TOPIC):
@@ -184,6 +192,8 @@ def notify(title, message, click="", priority=3, tags=None):
             "priority": priority, "tags": tags or []}
     if click:
         body["click"] = click
+    if actions:  # [(label, url)]: ntfy shows them as buttons under the message (it allows three)
+        body["actions"] = [{"action": "view", "label": label, "url": url} for label, url in actions[:3]]
     headers = {"Authorization": f"Bearer {NTFY_TOKEN}"} if NTFY_TOKEN else {}
     try:
         requests.post(NTFY_URL, json=body, headers=headers, timeout=10).raise_for_status()
@@ -1771,6 +1781,7 @@ def run(redo=False, day=None):
             "Watchlist: " + ", ".join(dict.fromkeys(h["source"] for h in highlights)) if highlights else "",
         ])) or "Tips of the day",
         click=f"{BASE_URL}/{rel}" if BASE_URL else S3_PUBLIC_URL,
+        actions=edition_links(rel),
         priority=4 if any(k["critical"] for k in kept) else 3,
         tags=["rotating_light", "newspaper"] if any(k["critical"] for k in kept) else ["newspaper"],
     )

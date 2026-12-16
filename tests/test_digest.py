@@ -1524,6 +1524,28 @@ class TestCveSplit(unittest.TestCase):
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=("vulnerabilities", "security news")), "Vulnerabilities")
 
 
+class TestNotifyLinks(unittest.TestCase):
+    def test_both_urls_become_buttons_and_one_url_needs_none(self):
+        with mock.patch.object(digest, "BASE_URL", "http://nas.lan/briefs"), \
+                mock.patch.object(digest, "S3_PUBLIC_URL", "https://bucket.example/index.html"):
+            self.assertEqual(digest.edition_links("2026/12/b.html"),
+                             [("Open at home", "http://nas.lan/briefs/2026/12/b.html"),
+                              ("Open away", "https://bucket.example/index.html")])
+        with mock.patch.object(digest, "BASE_URL", ""), mock.patch.object(digest, "S3_PUBLIC_URL", "https://b.example/i.html"):
+            self.assertEqual(digest.edition_links("x"), [])
+        with mock.patch.object(digest, "BASE_URL", "http://nas.lan"), mock.patch.object(digest, "S3_PUBLIC_URL", ""):
+            self.assertEqual(digest.edition_links("x"), [])
+
+    def test_actions_are_sent_as_ntfy_view_buttons(self):
+        with mock.patch.object(digest, "NTFY_URL", "http://ntfy.test"), mock.patch.object(digest, "NTFY_TOPIC", "t"), \
+                mock.patch.object(digest.requests, "post") as post:
+            digest.notify("T", "M", click="http://a.test", actions=[("Home", "http://a.test"), ("Away", "https://b.test")])
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["click"], "http://a.test")
+        self.assertEqual(sent["actions"], [{"action": "view", "label": "Home", "url": "http://a.test"},
+                                           {"action": "view", "label": "Away", "url": "https://b.test"}])
+
+
 class TestSectionMin(unittest.TestCase):
     SECTIONS = {"Security News": "breaches", "Tech News": "gadgets and AI"}
 
