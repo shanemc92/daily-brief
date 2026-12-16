@@ -13,7 +13,6 @@ import argparse
 import base64
 import calendar
 import contextlib
-import difflib
 import hashlib
 import hmac
 import html
@@ -48,47 +47,14 @@ CONFIG = os.environ.get("CONFIG_DIR", "").strip() or "/config"
 
 
 # ---------- settings ----------
-# Every option can be set in three places. A real environment variable (compose `environment:`, or .env passed in with
-# env_file) wins, then NAME=value in config/settings.env, then the built-in default shown here. Blank counts as unset.
+# Every option is an environment variable: set it in .env (the compose file hands the whole .env to the app) or in
+# compose `environment:`. Anything not set uses the built-in default shown below. A blank value counts as not set.
 
 def _warn(msg):
     print(f"warning: {msg}", flush=True)
 
 
-def _read_settings_file(path):
-    """config/settings.env: NAME=value per line, # comments, optional quotes. Returns {NAME: value}."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return {}
-    out = {}
-    for n, line in enumerate(lines, 1):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        key, sep, val = line.partition("=")
-        key = key.strip()
-        key = key[7:].strip() if key.startswith("export ") else key
-        if not sep or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
-            _warn(f"settings.env line {n} ignored (write NAME=value)")
-            continue
-        val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
-            val = val[1:-1]
-        else:
-            val = re.sub(r"\s+#.*$", "", val)  # a trailing "# comment"
-        out[key] = val
-    return out
-
-
-SETTINGS_FILE = _read_settings_file(os.path.join(CONFIG, "settings.env"))
-for _k, _v in SETTINGS_FILE.items():
-    if not os.environ.get(_k, "").strip():
-        os.environ[_k] = _v
 KNOWN_SETTINGS = {"CONFIG_DIR"}
-# Host-side names that .env also carries for docker compose; they mean nothing to the app and are not errors.
-COMPOSE_SETTINGS = {"PUID", "PGID", "REPORTS_DIR", "OLLAMA_CPUS", "OLLAMA_MEM"}
 
 
 def _raw(name):
@@ -210,14 +176,8 @@ UA = text("USER_AGENT", "daily-brief/1.1 (+https://github.com/shanemc92/daily-br
 
 
 def check_settings():
-    """Catch a typo or a min above its max at start-up, with a plain message, instead of a puzzling report."""
+    """Catch a minimum above its maximum at start-up, with a plain message, instead of a puzzling report."""
     global MIN_STORIES, MIN_TIPS
-    for key in SETTINGS_FILE:
-        if key in COMPOSE_SETTINGS:
-            _warn(f"settings.env: {key} belongs in .env (it is a docker compose setting), it does nothing here")
-        elif key not in KNOWN_SETTINGS:
-            near = difflib.get_close_matches(key, KNOWN_SETTINGS, n=1)
-            _warn(f"settings.env: unknown setting {key}" + (f", did you mean {near[0]}?" if near else ""))
     if MIN_STORIES > MAX_STORIES:
         _warn(f"MIN_STORIES={MIN_STORIES} is above MAX_STORIES={MAX_STORIES}, using {MAX_STORIES}")
         MIN_STORIES = MAX_STORIES
@@ -1662,7 +1622,7 @@ PAGE = """<!doctype html>
 body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 Georgia,"Times New Roman",serif}
 .page{max-width:1120px;margin:0 auto;padding:22px 28px 40px}
 .masthead{position:relative;text-align:center;border-bottom:4px double var(--rule);padding-bottom:10px}
-#mode{position:absolute;top:0;right:0;font:600 .68rem/1.4 Arial,Helvetica,sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;border:1px solid var(--soft);background:transparent;color:var(--muted);cursor:pointer}
+#mode{position:absolute;top:0;right:0;width:24px;height:24px;padding:0;font:15px/22px Georgia,serif;text-align:center;border:1px solid var(--soft);border-radius:50%;background:transparent;color:var(--muted);cursor:pointer}
 #mode:hover{color:var(--accent);border-color:var(--accent)}
 html:not([data-theme]) #mode{display:none}
 .masthead h1{margin:0;padding-top:16px;font-size:clamp(2.2rem,7vw,4.6rem);font-weight:700;letter-spacing:.01em;font-variant:small-caps;line-height:1.05}
@@ -1734,8 +1694,10 @@ $body
 THEME_JS = (
     '(function(){var d=document.documentElement,k="daily-brief-theme",s=null;try{s=localStorage.getItem(k)}catch(e){}'
     'function set(t){d.setAttribute("data-theme",t);var b=document.getElementById("mode");'
-    'if(b){b.setAttribute("aria-pressed",t==="dark"?"true":"false");b.textContent=t==="dark"?"Light mode":"Dark mode"}}'
-    'set(s==="dark"||s==="light"?s:(window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));'
+    'if(b){var dk=t==="dark";b.setAttribute("aria-pressed",dk?"true":"false");'
+    'b.setAttribute("aria-label",dk?"Switch to light mode":"Switch to dark mode");b.title=dk?"Light mode":"Dark mode";'
+    'b.textContent=dk?"\\u2600\\ufe0e":"\\u263e\\ufe0e"}}'
+    'set(s==="dark"?"dark":"light");'
     'document.addEventListener("DOMContentLoaded",function(){set(d.getAttribute("data-theme"));'
     'document.getElementById("mode").addEventListener("click",function(){var t=d.getAttribute("data-theme")==="dark"?"light":"dark";'
     'set(t);try{localStorage.setItem(k,t)}catch(e){}})})})();')

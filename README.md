@@ -15,8 +15,7 @@ Your feeds and interests live **outside** the image, in a folder you mount. The 
 ```bash
 git clone https://github.com/shanemc92/daily-brief && cd daily-brief
 cp -r examples/general config        # or examples/security, then edit the three files
-cp examples/settings.env config/     # every option, commented out with its default: uncomment what you change
-cp .env.example .env                 # host paths, timezone, secrets
+cp .env.example .env                 # every setting, explained and commented out with its default. Set REPORTS_DIR, TZ, optional ntfy
 mkdir -p data ollama reports && sudo chown 1000:1000 data reports
 docker compose up -d
 docker exec daily-brief python /app/digest.py --now    # run once now (first run downloads the model)
@@ -32,24 +31,17 @@ Dockge: create a stack, paste `compose.yaml` and `.env`, and put your config fol
 |---|---|
 | `feeds.txt` | One feed URL per line, `#` comments |
 | `interests.md` | `## Heading` sections tell the model what you want. `## Ignore` lists headline keywords to drop. `## Priority` lists keywords (product names, malware families) that lift a story in the ranking |
-| `settings.env` | Optional. Every behaviour setting as `NAME=value`, with the default and an explanation beside each (copy `examples/settings.env`). See "Settings" |
 | `highlights.txt` | Optional watchlist, `URL \| Label`, for podcasts and the like. Every new item is listed at the top, one per line, bypassing the model and the story cap. The URL must be a feed, not a web page |
 
 Starting points are in `examples/` (`general` and `security`). All three files are re-read on every run. The `.gitignore` excludes `config/`, `data/`, `reports/` and `.env`, so your own settings never get committed.
 
 ## Settings
 
-Where a setting can live, strongest first:
+Everything is set in one file, `.env` (in Dockge, the stack's `.env` tab). `.env.example` lists every option, grouped, with an explanation beside each, commented out with its built-in default, so an uncommented line is a change you made on purpose. The compose file hands the whole `.env` to the app, so there is nothing to copy into the compose file, and no default is written down in two places: the code holds the defaults, the table below documents them. A blank value counts as not set. Changes need a redeploy (`docker compose up -d`, no rebuild).
 
-1. a real environment variable: compose `environment:`, or `.env` (the compose file hands the whole `.env` to the app)
-2. `NAME=value` in `config/settings.env`
-3. the built-in default (the table below)
+An older compose file with a long `environment:` list keeps working, because a value in `environment:` still wins over `.env`. To tidy it, move those values into `.env` and use the new `compose.yaml`, which needs Docker Compose 2.24 or newer (Dockge has it).
 
-A blank value counts as not set. So `.env` keeps the host-level things (timezone, folders, `PUID`, the model container's CPU and memory limits) and the secrets (`NTFY_TOKEN`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`), and `config/settings.env` holds everything about how the brief behaves. `examples/settings.env` lists every option, grouped, commented out with its default. Edit it, restart the container (`docker compose up -d`). The compose file no longer repeats any defaults, so there is one place a default is written down: the code.
-
-An older compose file with a long `environment:` list keeps working, because real variables still win. To tidy it, move those values into `settings.env` and use the new `compose.yaml`.
-
-At start-up the log reports a mistyped name in `settings.env` (`unknown setting MAX_STORYS, did you mean MAX_STORIES?`) and a minimum set above its maximum, which is lowered to the maximum.
+At start-up the log warns when a number is out of range (it is clamped) and when a minimum is set above its maximum (it is lowered to the maximum). A value that is not a number stops the start with a plain message.
 
 **Minimums and maximums**
 
@@ -236,7 +228,7 @@ When a story reports an RCE-type flaw (remote code execution, command injection,
 
 ![The top of the same edition in dark mode: black background, white and grey text, red accents](docs/screenshot-dark.png)
 
-A small **Dark mode** button sits at the top right of every report. It turns the page black with white and grey text and brighter red accents, remembers the choice in the browser (`localStorage`), and starts from the device's light or dark setting until you choose. Printing and PDF export always use the light page. The page's content-security policy allows exactly one inline script, by its hash, and still no other script and no outside request. Without JavaScript the button is hidden and the page stays light.
+A small moon icon sits in the top right corner of every report (a sun when dark is on). One click turns the page black with white and grey text and brighter red accents, and the choice is remembered in the browser (`localStorage`). The default is always the light page, whatever the device's own setting says. Printing and PDF export always use the light page. The page's content-security policy allows exactly one inline script, by its hash, and still no other script and no outside request. Without JavaScript the button is hidden and the page stays light.
 
 ## Priority keywords
 

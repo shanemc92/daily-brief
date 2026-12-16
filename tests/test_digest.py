@@ -204,6 +204,7 @@ class TestGrouping(unittest.TestCase):
         self.assertIn("@media print{:root,:root[data-theme=dark]{--paper:#fff", page)   # a dark page still prints light
         self.assertNotIn("@@", page)
         self.assertNotIn("$", scripts[0])                                      # Template would choke on a stray $
+        self.assertNotIn("matchMedia", scripts[0])                             # light is always the default, never the device setting
 
     @staticmethod
     def row(i, section, score, **kw):
@@ -1592,35 +1593,12 @@ class TestSettings(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def file(self, text):
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, True)
-        path = os.path.join(d, "settings.env")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-        return path
-
-    def test_file_syntax_comments_quotes_and_bad_lines(self):
-        path = self.file('# comment\n\nMAX_STORIES=40\nPAPER_NAME="Daily Cyber Brief"\nMODEL=qwen2.5:3b   # trailing\n'
-                         "export TZ='Europe/Dublin'\nnot a setting\nlower=1\nEMPTY=\n")
-        with mock.patch.object(digest, "_warn") as warn:
-            got = digest._read_settings_file(path)
-        self.assertEqual(got, {"MAX_STORIES": "40", "PAPER_NAME": "Daily Cyber Brief", "MODEL": "qwen2.5:3b",
-                               "TZ": "Europe/Dublin", "EMPTY": ""})
-        self.assertEqual(warn.call_count, 2)                                 # the two malformed lines
-        self.assertEqual(digest._read_settings_file("/no/such/file"), {})
-
-    def test_a_real_variable_beats_the_file_and_blank_counts_as_unset(self):
-        code = ("import digest;print(digest.MAX_STORIES, digest.MIN_SCORE, digest.PAPER, digest.WINDOW_H)")
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, True)
-        with open(os.path.join(d, "settings.env"), "w") as f:
-            f.write("MAX_STORIES=40\nMIN_SCORE=3\nPAPER_NAME=From File\nWINDOW_HOURS=48\n")
-        env = dict(os.environ, CONFIG_DIR=d, MAX_STORIES="25", MIN_SCORE="", PAPER_NAME="")
-        env.pop("WINDOW_HOURS", None)
+    def test_blank_counts_as_unset_and_a_set_value_is_used(self):
+        code = "import digest;print(digest.MAX_STORIES, digest.MIN_SCORE, digest.PAPER, digest.WINDOW_H)"
+        env = dict(os.environ, MAX_STORIES="25", MIN_SCORE="", PAPER_NAME="", WINDOW_HOURS="48")
         out = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                              env=env, capture_output=True, text=True, timeout=60)
-        self.assertEqual(out.stdout.split(), ["25", "3", "From", "File", "48"], out.stderr)
+        self.assertEqual(out.stdout.split(), ["25", "2", "The", "Daily", "Brief", "48"], out.stderr)   # blanks fall to defaults
 
     def test_number_clamps_and_rejects_nonsense(self):
         with mock.patch.dict(os.environ, {"X_N": "99", "X_F": "0.5", "X_BAD": "lots", "X_LOW": "0"}), \
@@ -1638,58 +1616,48 @@ class TestSettings(unittest.TestCase):
             self.assertEqual([digest.flag(n) for n in ("X_A", "X_B", "X_C", "X_D")], [False, False, True, True])
             self.assertFalse(digest.flag("X_D", False))
 
-    def test_startup_check_names_typos_and_clamps_a_min_above_its_max(self):
-        with mock.patch.object(digest, "SETTINGS_FILE", {"MAX_STORYS": "1", "PUID": "1000", "MAX_TIPS": "2"}), \
-                mock.patch.object(digest, "MIN_STORIES", 50), mock.patch.object(digest, "MAX_STORIES", 30), \
+    def test_startup_check_clamps_a_min_above_its_max_and_warns_about_section_totals(self):
+        with mock.patch.object(digest, "MIN_STORIES", 50), mock.patch.object(digest, "MAX_STORIES", 30), \
                 mock.patch.object(digest, "MIN_TIPS", 5), mock.patch.object(digest, "MAX_TIPS", 2), \
-                mock.patch.object(digest, "SECTION_MIN", {"tech news": 40}), mock.patch.object(digest, "_warn") as warn:
+                mock.patch.object(digest, "SECTION_MIN", {"tech news": 40}), \
+                mock.patch.object(digest, "SECTION_SHARE", {"a": 70, "b": 50}), mock.patch.object(digest, "_warn") as warn:
             digest.check_settings()
             self.assertEqual((digest.MIN_STORIES, digest.MIN_TIPS), (30, 2))
         said = " | ".join(c.args[0] for c in warn.call_args_list)
-        self.assertIn("did you mean MAX_STORIES", said)
-        self.assertIn("PUID belongs in .env", said)
+        self.assertIn("MIN_STORIES=50 is above MAX_STORIES=30", said)
+        self.assertIn("MIN_TIPS=5 is above MAX_TIPS=2", said)
+        self.assertIn("SECTION_SHARE adds up to 120%", said)
         self.assertIn("SECTION_MIN adds up to 40", said)
-        self.assertNotIn("MAX_TIPS", said.replace("MIN_TIPS=5 is above MAX_TIPS", ""))
 
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(_ROOT, "examples", "settings.env")),
+@unittest.skipUnless(os.path.exists(os.path.join(_ROOT, ".env.example")),
                      "the repo's example and compose files are not inside the image, only the tests are")
 class TestSettingsDocs(unittest.TestCase):
     ROOT = _ROOT
-    # read by the app but documented in .env.example (host paths, secrets, TZ) or internal
-    NOT_IN_SETTINGS_FILE = {"CONFIG_DIR", "DATA_DIR", "REPORT_DIR", "TZ", "NTFY_TOKEN", "S3_ACCESS_KEY", "S3_SECRET_KEY",
-                            "OLLAMA_URL", "EPSS_URL"}
+    # read by the app but not meant to be set in .env (container paths and internal URLs)
+    NOT_IN_ENV_EXAMPLE = {"CONFIG_DIR", "DATA_DIR", "REPORT_DIR", "OLLAMA_URL", "EPSS_URL"}
+    COMPOSE_ONLY = {"PUID", "PGID", "REPORTS_DIR", "CONFIG_DIR", "DATA_DIR", "OLLAMA_CPUS", "OLLAMA_MEM"}  # host side, for compose
 
-    def documented(self, path, commented=True):
+    def documented(self, path):
         with open(os.path.join(self.ROOT, path), encoding="utf-8") as f:
             return set(re.findall(r"^#?([A-Z][A-Z0-9_]+)=", f.read(), re.M))
 
-    def test_every_setting_is_in_the_example_settings_file_and_nothing_else_is(self):
-        in_code = digest.KNOWN_SETTINGS - self.NOT_IN_SETTINGS_FILE
-        in_file = self.documented("examples/settings.env")
-        self.assertEqual(sorted(in_code - in_file), [], "settings the example file does not explain")
-        self.assertEqual(sorted(in_file - in_code), [], "settings the example file lists that the app does not read")
+    def test_every_setting_is_in_env_example_and_nothing_else_is(self):
+        in_code = digest.KNOWN_SETTINGS - self.NOT_IN_ENV_EXAMPLE
+        in_file = self.documented(".env.example") - self.COMPOSE_ONLY
+        self.assertEqual(sorted(in_code - in_file), [], "settings .env.example does not explain")
+        self.assertEqual(sorted(in_file - in_code), [], "settings .env.example lists that the app does not read")
+        self.assertTrue(self.COMPOSE_ONLY <= self.documented(".env.example"))
 
-    def test_env_example_holds_only_host_level_things_and_secrets(self):
-        names = self.documented(".env.example")
-        self.assertTrue({"TZ", "PUID", "PGID", "OLLAMA_CPUS", "OLLAMA_MEM", "NTFY_TOKEN", "S3_ACCESS_KEY", "S3_SECRET_KEY"} <= names)
-        self.assertEqual(sorted(names & (digest.KNOWN_SETTINGS - self.NOT_IN_SETTINGS_FILE)), [])   # behaviour lives in settings.env
-
-    def test_the_example_settings_file_parses_cleanly_when_every_line_is_uncommented(self):
-        with open(os.path.join(self.ROOT, "examples", "settings.env"), encoding="utf-8") as f:
-            text = re.sub(r"^#(?=[A-Z][A-Z0-9_]+=)", "", f.read(), flags=re.M)
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, True)
-        path = os.path.join(d, "settings.env")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-        with mock.patch.object(digest, "_warn") as warn:
-            got = digest._read_settings_file(path)
-        warn.assert_not_called()
-        self.assertGreater(len(got), 40)
+    def test_env_example_parses_as_a_dotenv_file_with_every_line_uncommented(self):
+        with open(os.path.join(self.ROOT, ".env.example"), encoding="utf-8") as f:
+            lines = [re.sub(r"^#(?=[A-Z][A-Z0-9_]+=)", "", l) for l in f.read().splitlines()]
+        active = [l for l in lines if re.match(r"[A-Z][A-Z0-9_]+=", l)]
+        self.assertGreater(len(active), 55)
+        self.assertEqual(len({l.split("=", 1)[0] for l in active}), len(active), "a setting appears twice")
 
     def test_compose_passes_env_to_the_app_without_restating_defaults(self):
         with open(os.path.join(self.ROOT, "compose.yaml"), encoding="utf-8") as f:
@@ -1697,6 +1665,7 @@ class TestSettingsDocs(unittest.TestCase):
         self.assertIn("env_file:", compose)
         self.assertIn('command: ["--serve"]', compose)
         self.assertNotIn("MIN_SCORE", compose)       # defaults live in the code, not copied into compose
+        self.assertNotIn("settings.env", compose)
 
 
 class TestMinimums(unittest.TestCase):

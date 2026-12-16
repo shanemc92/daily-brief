@@ -1,6 +1,6 @@
 # daily-brief stack (Docker Compose / Dockge).
 # Needs in the stack folder: compose.yaml, .env and config/ (feeds.txt, interests.md, highlights.txt).
-# Settings: config/settings.env (behaviour) and .env (host paths, secrets). Nothing secret belongs in this file.
+# Every setting lives in .env (see .env.example for all of them). Nothing secret belongs in this file.
 
 # Docker keeps container logs forever by default. Cap them so a long-lived stack cannot fill the disk.
 x-logging: &logging
@@ -53,8 +53,8 @@ services:
     cpu_shares: 128
     pids_limit: 128
     command: ["--serve"]    # run on SCHEDULE (08:00 unless settings say otherwise) until stopped
-    # Everything in .env reaches the app (settings and secrets such as NTFY_TOKEN). Behaviour settings can also live in
-    # config/settings.env, which is easier to read and sits next to feeds.txt. A value set here or in .env wins over it.
+    # The whole .env reaches the app (settings and secrets such as NTFY_TOKEN), so nothing is repeated in this file.
+    # Defaults live in the code. A value set under environment: below wins over .env.
     env_file:
       - path: .env
         required: false     # needs Docker Compose 2.24 or newer (Dockge has it); without a .env the defaults apply
