@@ -107,6 +107,10 @@ def parse_shares(raw):
 # Share of MAX_STORIES per section (percent), so one busy section cannot fill the whole edition. Names are the
 # '## Headings' of interests.md. Sections not listed share what is left. A share nobody fills flows to the best of the rest.
 SECTION_SHARE = parse_shares(os.environ.get("SECTION_SHARE", ""))
+# SECTION_MIN="Tech News:4": at least this many stories from a section when the day has any to give. A section that comes
+# up short gets a second, section-only look at the items from feeds hinted for it ("url | Tech News" in feeds.txt).
+SECTION_MIN = parse_shares(os.environ.get("SECTION_MIN", ""))
+RESCUE_TRIES = 12  # most items re-asked per short section, so a quiet day costs about a minute more at most
 KIND_PENALTY = {"news": 0.0, "analysis": 0.0, "tip": -2.0, "howto": -2.0, "promo": -4.0}
 CRITICAL_BONUS = 100.0   # an exploited remote-code-execution story always outranks everything else
 NUM_THREAD = int(os.environ.get("NUM_THREAD", "2"))
@@ -236,16 +240,20 @@ def need(path):
     return path
 
 
-def load_feeds(path):
+def load_feeds(path, hints=None):
+    """URLs from feeds.txt. A line may be 'url | Section': the section is a hint for SECTION_MIN, put into `hints`."""
     feeds = []
     with open(need(path), encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
             line = line.strip()
             if line and not line.startswith("#"):
-                if urlparse(line).scheme not in ("http", "https"):
+                url, _, hint = (p.strip() for p in line.partition("|"))
+                if urlparse(url).scheme not in ("http", "https"):
                     log(f"skipping feeds.txt line {n}: not an http(s) URL")  # never echo it, it may hold credentials
                 else:
-                    feeds.append(line)
+                    feeds.append(url)
+                    if hint and hints is not None:
+                        hints[url] = hint
     if not feeds:
         sys.exit("feeds.txt has no feeds")
     return feeds
@@ -419,7 +427,7 @@ class _Img(HTMLParser):
 
 
 MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"))
-COMIC_MAX = 2 * 1024 * 1024
+COMIC_MAX = 4 * 1024 * 1024  # the picture is embedded in the page, so a huge one would bloat every report
 
 
 def get_comic(health=None):
@@ -447,7 +455,13 @@ def get_comic(health=None):
             img_host = (urlparse(src).hostname or "").lower()
             if urlparse(src).scheme != "https" or not (img_host == root or img_host.endswith("." + root)):
                 continue  # only pictures hosted by the comic's own site
-            data = download(src, COMIC_MAX, "image")
+            try:
+                data = download(src, COMIC_MAX, "image")
+            except FeedError as err:
+                if "larger than" not in str(err):
+                    raise
+                log(f"comic skipped, too big: {link}")
+                continue  # try the previous strip instead of having no comic at all
             mime = next((m for sig, m in MAGIC if data.startswith(sig)), None)
             if not mime:
                 continue
@@ -523,7 +537,7 @@ class FeedHealth:
                tags=["warning"] if self.failed else ["white_check_mark"])
 
 
-def collect(feeds, db, edition, span=None, health=None):
+def collect(feeds, db, edition, span=None, health=None, hints=None):
     """Return new, in-window items (one per link). Ignore-keyword hits are recorded and dropped here.
     span=(start, end) replaces the usual 'last WINDOW_HOURS' with one past day."""
     now = datetime.now(timezone.utc)
@@ -559,6 +573,8 @@ def collect(feeds, db, edition, span=None, health=None):
             summary = clean(e.get("summary") or e.get("description") or "", 500)
             item = dict(id=iid, title=title, link=link, source=source,
                         published=when.isoformat(), summary=summary if len(summary) >= 20 else "")
+            if hints and url in hints:
+                item["hint"] = hints[url]
             if any(k in title.lower() for k in IGNORE):
                 save(db, item, edition, NONE, 0)
                 ignored += 1
@@ -1337,14 +1353,50 @@ def grouped(rows, order):
                    for n in names if n in groups)
 
 
+def rescue_short_sections(db, edition, sections, kept, passed_over, priority):
+    """SECTION_MIN: for every section short of its floor, ask the model again about the newest items from feeds hinted
+    for that section, with only that one topic on offer (a small model is far less shy when it need not say 'none')."""
+    names = {n.lower(): n for n in sections}
+    for key, floor in SECTION_MIN.items():
+        name = names.get(key)
+        have = sum(1 for r in kept if r["section"].lower() == key)
+        pool = sorted((m for m in passed_over if (pick_rep(m).get("hint") or "").lower() == key),
+                      key=lambda m: pick_rep(m)["published"], reverse=True)
+        if not name or have >= floor or not pool:
+            continue
+        system, schema = build_prompt({name: sections[name]})
+        taken, tried = 0, 0
+        for new in pool[:RESCUE_TRIES]:
+            if have + taken >= floor:
+                break
+            rep = pick_rep(new)
+            tried += 1
+            try:
+                section, score, kind, *flag = classify(system, schema, rep)
+            except Exception as e:
+                log(f"rescue skipped one item ({why(e)})")
+                continue
+            if section != name or score < MIN_SCORE:
+                continue
+            for m in new:
+                save(db, m, edition, name, score)
+            extra = other_sources(rep, new)
+            kept.append(dict(rep, section=name, score=score, kind=kind, also=extra, n_sources=1 + len(extra),
+                             critical=False, priority=matches_priority(new, priority)))
+            taken += 1
+        log(f"{name}: {have} of {floor} wanted, second look at {tried} hinted items found {taken} more")
+
+
 def pick_stories(ranked, limit):
     """Best-first `ranked` -> at most `limit` stories honouring SECTION_SHARE. Exploited-RCE stories always get in.
     Each listed section gets its percentage of the slots, all unlisted sections together get the remainder, and
     slots a section cannot fill go to the best stories left over."""
     ranked = sorted(ranked, key=lambda r: not r.get("critical"))  # stable: exploited RCE first, order kept otherwise
-    if not SECTION_SHARE:
+    if not SECTION_SHARE and not SECTION_MIN:
         return ranked[:limit]
     quota = {k: round(limit * v / 100) for k, v in SECTION_SHARE.items()}
+    for k, n in SECTION_MIN.items():  # a floor can raise a section's slots, never lower them
+        quota[k] = max(quota.get(k, 0), n)
     other = max(limit - sum(quota.values()), 0)
     used, chosen, left = Counter(), [], []
     for r in ranked:
@@ -1632,7 +1684,8 @@ def run(redo=False, day=None):
         edition = f"{started:%Y-%m-%d-%H%M}"
     sections, IGNORE, priority = load_interests(os.path.join(CONFIG, "interests.md"))
     crit_section = next((n for n in sections if n.lower() == "vulnerabilities"), next(iter(sections)))
-    feeds = load_feeds(os.path.join(CONFIG, "feeds.txt"))
+    hints = {}
+    feeds = load_feeds(os.path.join(CONFIG, "feeds.txt"), hints)
     # Nothing below is committed until the report is on disk (see open_db). closing() discards the
     # open transaction if anything raises, so a failed or stopped run leaves no trace in the database.
     with contextlib.closing(open_db(memory=bool(day))) as db:
@@ -1641,7 +1694,7 @@ def run(redo=False, day=None):
         health = None if day else FeedHealth(db)       # a past-day rebuild is not a feed check
         highlights = collect_highlights(db, edition, load_highlights(os.path.join(CONFIG, "highlights.txt")), span, health)
         ensure_model()
-        items, ignored = collect(feeds, db, edition, span, health)
+        items, ignored = collect(feeds, db, edition, span, health, hints)
         todo, repeats = [], 0
         for members in group_stories(load_anchors(db) + items, THRESHOLD):
             new = [m for m in members if "old" not in m]
@@ -1660,7 +1713,7 @@ def run(redo=False, day=None):
         log(f"{len(items)} new items -> {len(todo)} stories ({repeats} repeats of earlier editions skipped), "
             f"judging with {MODEL}")
         system, schema = build_prompt(sections)
-        fails, kept = 0, []
+        fails, kept, passed_over = 0, [], []
         for n, new in enumerate(todo, 1):
             rep = pick_rep(new)
             try:
@@ -1681,12 +1734,15 @@ def run(redo=False, day=None):
             if len(new) > 1:  # tuning aid: shows what was merged and how similar it looked
                 log(f"merged {len(new)}: {rep['title'][:55]} <- " +
                     ", ".join(f"{m['source'][:20]} ({m.get('sim', 'seed')})" for m in new if m is not rep))
+            if (section == NONE or score < MIN_SCORE) and rep.get("hint"):
+                passed_over.append(new)  # a hinted feed's item the model waved through: SECTION_MIN may take a second look
             if section != NONE and score >= MIN_SCORE:
                 extra = other_sources(rep, new)
                 kept.append(dict(rep, section=section, score=score, kind=kind, also=extra, n_sources=1 + len(extra),
                                  critical=crit, priority=matches_priority(new, priority)))
             if n % 25 == 0:
                 log(f"{n}/{len(todo)}")
+        rescue_short_sections(db, edition, sections, kept, passed_over, priority)
         tally = Counter(r["section"] for r in kept)
         log("judged " + str(len(todo)) + " stories, kept " + str(len(kept)) + ": "
             + (", ".join(f"{k} {v}" for k, v in tally.most_common()) or "none")

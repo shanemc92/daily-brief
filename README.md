@@ -57,6 +57,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
 | `GROUP_SECTIONS` | `1` | After the two lead stories, one block per section (in the order of `interests.md`) instead of one ranked grid. `0` = the flat grid |
 | `CVE_SPLIT` | empty | `Vulnerabilities|Security News`: a hard rule that only stories mentioning a CVE (a number, or the word CVE/CVEs) are in the first section and the rest of the security stories are in the second. See "Grouping by section" |
+| `SECTION_MIN` | empty | At least this many stories from a section when the day has any, e.g. `Tech News:4`. See "Balancing sections" |
 | `SECTION_SHARE` | empty | Percent of `MAX_STORIES` per section, e.g. `Security News:40,Vulnerabilities:30,Tech News:20`. See below |
 | `PRIORITY_BOOST` | `2` | Rank bonus for stories that mention a keyword from `## Priority` in `interests.md` |
 | `LIGHT_RELIEF` | `1` | A joke, then a brainteaser or a fact (they alternate by day), at the bottom. `0` = off. See "Entertainment" |
@@ -185,6 +186,17 @@ After the two lead stories the report has one block per section, headed with the
 ## Balancing sections
 
 Ranking is by score across all sections, so a busy section such as security can fill the whole edition. `SECTION_SHARE` gives each section a percentage of the `MAX_STORIES` slots. With 30 stories, `Security News:40,Vulnerabilities:30,Tech News:20` means 12, 9 and 6 slots, and the remaining 3 go to the best of every other section. A section that cannot fill its slots hands them to the best stories left over, so you never get an empty slot. Names are the `## Headings` in your `interests.md` (case does not matter).
+
+### A minimum for a section
+
+A small model tends to wave ordinary tech news through as "none", so a percentage cannot fill a section whose stories never get that far. `SECTION_MIN=Tech News:4` sets a floor. It reserves four slots for that section, and if fewer than four stories made it, the model gets a second look at the newest items from feeds you have tied to the section. Tie a feed to a section in `feeds.txt` with a hint after a bar:
+
+```
+https://www.theverge.com/rss/index.xml | Tech News
+https://feeds.arstechnica.com/arstechnica/index | Tech News
+```
+
+The second look offers the model only that one topic, so it can no longer answer "none" for an off-topic security story, and it re-asks at most 12 items per short section. Items it still rejects stay out, so a day with nothing worth reading gives fewer than the floor, and there is no padding. The log says what happened, for example `Tech News: 1 of 4 wanted, second look at 12 hinted items found 3 more`.
 
 ## Exploited remote code execution
 

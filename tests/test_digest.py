@@ -558,6 +558,24 @@ class TestGrouping(unittest.TestCase):
         with mock.patch.object(digest, "COMIC_FEED", ""):
             self.assertIsNone(digest.get_comic())
 
+    def test_an_oversize_strip_falls_back_to_the_previous_one(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        feed = feedparser.parse(
+            ('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>c</title>' + "".join(
+                f'<entry><title>{t}</title><link href="{l}"/><id>{l}</id><summary type="html">'
+                + html.escape(f'<img src="{i}" alt="A" title="H"/>') + "</summary></entry>"
+                for t, l, i in [("Huge", "https://xkcd.com/9/", "https://imgs.xkcd.com/comics/huge.png"),
+                                ("Fine", "https://xkcd.com/8/", "https://imgs.xkcd.com/comics/fine.png")])
+            + "</feed>").encode())
+
+        def fake(url, limit, what):
+            if "huge" in url:
+                raise digest.FeedError("image larger than 4 MB")
+            return png
+        with mock.patch.object(digest, "COMIC_FEED", "https://xkcd.com/atom.xml"), \
+                mock.patch.object(digest, "fetch", return_value=feed), mock.patch.object(digest, "download", side_effect=fake):
+            self.assertEqual(digest.get_comic()["title"], "Fine")
+
 
 # ---------------------------------------------------------------- model call
 
@@ -1504,6 +1522,64 @@ class TestCveSplit(unittest.TestCase):
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=()), "Security News")
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=("Vulnerabilities", "Nope")), "Security News")
         self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=("vulnerabilities", "security news")), "Vulnerabilities")
+
+
+class TestSectionMin(unittest.TestCase):
+    SECTIONS = {"Security News": "breaches", "Tech News": "gadgets and AI"}
+
+    def item(self, n, hint="Tech News"):
+        d = dict(id=str(n), title=f"Item {n}", link=f"http://x.test/{n}", source="S", summary="s" * 30,
+                 published=f"2026-12-15T{n:02d}:00:00+00:00")
+        if hint:
+            d["hint"] = hint
+        return d
+
+    def rows(self, spec):
+        return [dict(id=str(i), title=f"R{i}", section=sec, score=sc, kind="news", published="2026-12-15T10:00:00+00:00")
+                for i, (sec, sc) in enumerate(spec)]
+
+    def test_feeds_txt_hints_are_split_off_the_url(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "feeds.txt")
+            with open(path, "w") as f:
+                f.write("# c\nhttp://a.test/f | Tech News\nhttp://b.test/f\nftp://bad.test/x | Tech News\n")
+            hints = {}
+            self.assertEqual(digest.load_feeds(path, hints), ["http://a.test/f", "http://b.test/f"])
+            self.assertEqual(hints, {"http://a.test/f": "Tech News"})
+            self.assertEqual(digest.load_feeds(path), ["http://a.test/f", "http://b.test/f"])  # hints are optional
+
+    def test_the_floor_reserves_slots_even_without_shares(self):
+        spec = [("Security News", 5)] * 8 + [("Tech News", 2)] * 3
+        with mock.patch.object(digest, "SECTION_SHARE", {}), mock.patch.object(digest, "SECTION_MIN", {"tech news": 3}):
+            picked = digest.pick_stories(self.rows(spec), 6)
+        self.assertEqual(sum(1 for r in picked if r["section"] == "Tech News"), 3)
+        with mock.patch.object(digest, "SECTION_SHARE", {}), mock.patch.object(digest, "SECTION_MIN", {}):
+            picked = digest.pick_stories(self.rows(spec), 6)
+        self.assertEqual(sum(1 for r in picked if r["section"] == "Tech News"), 0)
+
+    def test_a_short_section_gets_a_second_look_at_its_hinted_items_only(self):
+        passed = [[self.item(n)] for n in (1, 2, 3, 4)] + [[self.item(9, hint="")], [self.item(10, hint="Security News")]]
+        kept = [dict(self.item(20, ""), section="Tech News", score=3)]
+        asked = []
+
+        def fake(system, schema, item):
+            asked.append(item["id"])
+            return ("Tech News", 3, "news", False) if item["id"] in ("4", "3") else ("none", 1, "news", False)
+        db = mock.Mock()
+        with mock.patch.object(digest, "SECTION_MIN", {"tech news": 3}), mock.patch.object(digest, "classify", fake), \
+                mock.patch.object(digest, "save") as save:
+            digest.rescue_short_sections(db, "ed", self.SECTIONS, kept, passed, [])
+        self.assertEqual(asked, ["4", "3", "2", "1"][:len(asked)])      # newest first, never an unhinted or other section's item
+        self.assertEqual(sorted(r["id"] for r in kept if r["id"] in ("3", "4")), ["3", "4"])
+        self.assertEqual(save.call_count, 2)                            # the rescued ones are recorded under the section
+        self.assertEqual(sum(1 for r in kept if r["section"] == "Tech News"), 3)
+
+    def test_no_second_look_when_the_floor_is_met(self):
+        passed = [[self.item(1)]]
+        kept = [dict(self.item(20, ""), section="Tech News", score=3)] * 2
+        with mock.patch.object(digest, "SECTION_MIN", {"tech news": 2}), \
+                mock.patch.object(digest, "classify", side_effect=AssertionError("asked")):
+            digest.rescue_short_sections(mock.Mock(), "ed", self.SECTIONS, kept, passed, [])
 
 
 class TestSectionBlocks(unittest.TestCase):
