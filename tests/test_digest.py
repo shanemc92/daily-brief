@@ -1652,8 +1652,13 @@ class TestSettings(unittest.TestCase):
         self.assertNotIn("MAX_TIPS", said.replace("MIN_TIPS=5 is above MAX_TIPS", ""))
 
 
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@unittest.skipUnless(os.path.exists(os.path.join(_ROOT, "examples", "settings.env")),
+                     "the repo's example and compose files are not inside the image, only the tests are")
 class TestSettingsDocs(unittest.TestCase):
-    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ROOT = _ROOT
     # read by the app but documented in .env.example (host paths, secrets, TZ) or internal
     NOT_IN_SETTINGS_FILE = {"CONFIG_DIR", "DATA_DIR", "REPORT_DIR", "TZ", "NTFY_TOKEN", "S3_ACCESS_KEY", "S3_SECRET_KEY",
                             "OLLAMA_URL", "EPSS_URL"}
