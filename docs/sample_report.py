@@ -15,6 +15,8 @@ os.environ.setdefault("TZ", "UTC")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import digest  # noqa: E402
 
+digest.MAX_TIPS = 3   # three tips fill the row of the screenshot
+
 NOW = datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc)   # the day after Patch Tuesday, so the banner shows
 EX = "https://example.com/"
 
@@ -68,6 +70,26 @@ ROWS = [
     row(12, 11, "Example Admin Blog", "Microsoft and Cloud", "New setting lets admins require passkeys for sign-in",
         "Now available in the admin centre: enable the policy per group and check the sign-in report afterwards.", 3,
         kind="tip"),
+    row(13, 13, "Mock Advisory Centre", "Vulnerabilities", "Mail gateway bug lets unauthenticated users read queued messages",
+        "A path traversal flaw (CVE-2026-0003) in the Postbox appliance exposes the message queue. A fixed build is out and "
+        "there are no reports of attacks yet.", 3, epss=[("CVE-2026-0003", 0.12, 0.88)]),
+    row(14, 17, "Sample Daily", "Vulnerabilities", "Printer driver flaw gives local users SYSTEM rights",
+        "The privilege escalation (CVE-2026-0004) affects the driver bundled with several office printers. Updating the "
+        "driver package fixes it.", 3, also=[("The Demo Register", "Print driver bug hands over admin rights")]),
+    row(15, 15, "The Demo Register", "Security News", "Bank warns customers about a wave of fake delivery texts",
+        "The messages link to a lookalike site that asks for card details and a one-time code.", 3),
+    row(16, 18, "Sample Daily", "Security News", "Government agency publishes guidance on securing remote access",
+        "The document recommends phishing-resistant sign-in, patching edge devices within days and logging every admin session.",
+        3, also=[("Mock Advisory Centre", "New remote access guidance: the short version")]),
+    row(17, 19, "Example Security Weekly", "Microsoft and Cloud", "Conditional access gains a report-only view for new policies",
+        "Admins can now see what a policy would have blocked before turning it on.", 2),
+    row(18, 20, "Sample Daily", "Tech News", "Chipmaker details its next low-power laptop processor",
+        "The company promises longer battery life and a faster built-in AI accelerator, with machines due next spring.", 2),
+    row(19, 21, "The Demo Register", "Homelab", "Home server distribution adds a one-click backup restore",
+        "The update also ships a newer kernel and fixes a long-standing disk spin-down bug.", 2),
+    row(20, 22, "Example Admin Blog", "Security News", "How to turn on automatic security updates for a gateway appliance",
+        "Enable the scheduled update channel, set a maintenance window and send the result to your alert mailbox.", 3,
+        kind="tip"),
 ]
 
 HIGHLIGHTS = [
@@ -98,7 +120,7 @@ if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "sample.html"
     sections = ["Vulnerabilities", "Security News", "Microsoft and Cloud", "Tech News", "Homelab"]
     page, count, lead = digest.render(ROWS, 187, "2026-12-09-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS, comic(),
-                                 digest.light_relief(NOW.date() + timedelta(days=1), joke=JOKE), WORD, digest.patch_note(NOW.date()))
+                                 digest.light_relief(NOW.date(), joke=JOKE), WORD, digest.patch_note(NOW.date()))
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"wrote {out}: {count} stories, lead: {lead}")
