@@ -15,14 +15,14 @@ os.environ.setdefault("TZ", "UTC")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import digest  # noqa: E402
 
-NOW = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc)   # the day after Patch Tuesday, so the banner shows
 EX = "https://example.com/"
 
 
-def row(n, ago_h, source, section, title, summary, score, kind="news", also=(), critical=False, priority=False):
+def row(n, ago_h, source, section, title, summary, score, kind="news", also=(), critical=False, priority=False, epss=()):
     return dict(id=str(n), title=title, link=f"{EX}story-{n}", source=source, section=section, score=score,
                 kind=kind, summary=summary, published=(NOW - timedelta(hours=ago_h)).isoformat(),
-                critical=critical, priority=priority,
+                critical=critical, priority=priority, epss=list(epss),
                 also=[dict(source=s, link=f"{EX}story-{n}-{i}", title=t) for i, (s, t) in enumerate(also)],
                 n_sources=1 + len(also))
 
@@ -37,7 +37,8 @@ ROWS = [
         "admin accounts or unexpected outbound connections from the device.", 5,
         also=[("Sample Daily", "Acme VPN zero-day hits thousands of gateways"),
               ("The Demo Register", "Acme patches VPN hole already under attack"),
-              ("Mock Advisory Centre", "Advisory: Acme VPN remote code execution")], critical=True, priority=True),
+              ("Mock Advisory Centre", "Advisory: Acme VPN remote code execution")], critical=True, priority=True,
+        epss=[("CVE-2026-0001", 0.97, 0.99)]),
     row(2, 5, "Sample Daily", "Security News",
         "Ransomware crew leaks stolen files from a regional hospital group",
         "The Northwind Health group confirmed a breach and says emergency services are running on paper while systems "
@@ -51,8 +52,8 @@ ROWS = [
     row(5, 4, "Sample Daily", "Homelab", "Self-hosted photo app 3.0 adds shared albums and a faster importer",
         "The release also changes the default storage layout, so read the upgrade notes before pulling the image.", 3),
     row(6, 12, "Example Security Weekly", "Vulnerabilities", "Fortress firewall fixes an authentication bypass",
-        "Administrators of the management interface should upgrade to the latest branch release.", 4,
-        also=[("Mock Advisory Centre", "Fortress advisory FS-2026-14")]),
+        "Administrators of the management interface (CVE-2026-0002) should upgrade to the latest branch release.", 4,
+        also=[("Mock Advisory Centre", "Fortress advisory FS-2026-14")], epss=[("CVE-2026-0002", 0.31, 0.95)]),
     row(7, 6, "Mock Advisory Centre", "Security News", "Phishing kit abuses calendar invites to dodge mail filters",
         "Researchers describe a campaign that hides links inside event descriptions rather than the message body.", 3),
     row(8, 14, "The Demo Register", "Microsoft and Cloud", "New licensing tier changes what admins can audit",
@@ -102,8 +103,8 @@ def comic():
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "sample.html"
     sections = ["Vulnerabilities", "Security News", "Microsoft and Cloud", "Tech News", "Homelab"]
-    page, count, lead = digest.render(ROWS, 187, "2026-12-12-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS, comic(),
-                                 digest.light_relief(NOW.date(), joke=JOKE, puzzle=PUZZLE), WORD)
+    page, count, lead = digest.render(ROWS, 187, "2026-12-09-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS, comic(),
+                                 digest.light_relief(NOW.date(), joke=JOKE, puzzle=PUZZLE), WORD, digest.patch_note(NOW.date()))
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"wrote {out}: {count} stories, lead: {lead}")

@@ -10,6 +10,7 @@ import email.utils
 import gzip
 import html
 import http.server
+import json
 import math
 import os
 import random
@@ -19,7 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -830,6 +831,7 @@ class TestRun(unittest.TestCase):
             mock.patch.object(digest, "ensure_model", lambda: None),
             mock.patch.object(digest, "classify", lambda system, schema, item: ("Tech", 4, "news")),
             mock.patch.object(digest, "notify", mock.Mock()),
+            mock.patch.object(digest, "EPSS", False),
         ]
         for p in patches:
             p.start()
@@ -1021,6 +1023,429 @@ class TestRun(unittest.TestCase):
             self.assertFalse(digest.run_job())     # busy: no run, no failure alert
             digest.notify.assert_not_called()
         self.assertTrue(digest.run_job())          # released: runs normally
+
+class TestEpss(unittest.TestCase):
+    def reply(self, scores):
+        body = {"status": "OK", "data": [{"cve": c, "epss": str(p), "percentile": str(pct), "date": "2026-12-15"}
+                                         for c, (p, pct) in scores.items()]}
+        return json.dumps(body).encode()
+
+    def test_scores_come_back_for_known_cves_and_unknown_ones_are_left_out(self):
+        seen = []
+
+        def download(url, limit=0, what=""):
+            seen.append(url)
+            return self.reply({"CVE-2024-3400": (0.99, 1.0)})
+        with mock.patch.object(digest, "download", download):
+            got = digest.epss_scores(["cve-2024-3400", "CVE-2099-1"])
+        self.assertEqual(got, {"CVE-2024-3400": (0.99, 1.0)})
+        self.assertEqual(len(seen), 1)
+        self.assertIn("cve=CVE-2024-3400,CVE-2099-1", seen[0])        # upper case, sorted, only CVE numbers sent
+
+    def test_requests_are_batched_by_fifty(self):
+        ids = [f"CVE-2026-{n:04d}" for n in range(1, 121)]
+        calls = []
+        with mock.patch.object(digest, "download", lambda url, limit=0, what="": calls.append(url) or self.reply({})):
+            digest.epss_scores(ids)
+        self.assertEqual(len(calls), 3)
+
+    def test_a_failure_means_no_scores_and_no_exception(self):
+        for bad in (requests.ConnectionError("down"), digest.FeedError("slow"), ValueError("x")):
+            with mock.patch.object(digest, "download", side_effect=bad):
+                self.assertEqual(digest.epss_scores(["CVE-2026-1"]), {})
+        for junk in (b"not json", b'{"data": [{"cve": "CVE-2026-1"}]}', b"{}"):
+            with mock.patch.object(digest, "download", lambda url, limit=0, what="", j=junk: j):
+                self.assertEqual(digest.epss_scores(["CVE-2026-1"]), {})
+
+    def test_a_non_http_url_is_never_fetched(self):
+        with mock.patch.object(digest, "EPSS_URL", "file:///etc/passwd"), mock.patch.object(digest, "download") as d:
+            self.assertEqual(digest.epss_scores(["CVE-2026-1"]), {})
+        d.assert_not_called()
+
+    def row(self, title, summary=""):
+        return dict(title=title, summary=summary)
+
+    def test_stories_get_their_strongest_cves_first_and_others_are_untouched(self):
+        rows = [self.row("Gateway flaw CVE-2026-0001 and CVE-2026-0002", "also cve-2026-0003 here"),
+                self.row("No identifiers in this one"), self.row("Unscored CVE-2026-9999")]
+        scores = {"CVE-2026-0001": (0.02, 0.5), "CVE-2026-0002": (0.94, 0.99), "CVE-2026-0003": (0.3, 0.9)}
+        with mock.patch.object(digest, "EPSS", True), mock.patch.object(digest, "epss_scores", return_value=scores) as e:
+            digest.add_epss(rows)
+        self.assertEqual([c for c, _, _ in rows[0]["epss"]], ["CVE-2026-0002", "CVE-2026-0003", "CVE-2026-0001"])
+        self.assertNotIn("epss", rows[1])
+        self.assertNotIn("epss", rows[2])
+        self.assertEqual(sorted(e.call_args[0][0]), sorted(["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003", "CVE-2026-9999"]))
+
+    def test_no_cves_means_no_request_and_the_switch_turns_it_off(self):
+        with mock.patch.object(digest, "EPSS", True), mock.patch.object(digest, "epss_scores") as e:
+            digest.add_epss([self.row("Nothing to score")])
+        e.assert_not_called()
+        with mock.patch.object(digest, "EPSS", False), mock.patch.object(digest, "epss_scores") as e:
+            digest.add_epss([self.row("CVE-2026-0001")])
+        e.assert_not_called()
+
+    def test_one_story_asks_about_at_most_ten_cves_and_a_run_about_150(self):
+        many = " ".join(f"CVE-2026-{n:04d}" for n in range(1, 40))
+        with mock.patch.object(digest, "EPSS", True), mock.patch.object(digest, "epss_scores", return_value={}) as e:
+            digest.add_epss([self.row("Roundup " + many)] * 1)
+            self.assertEqual(len(e.call_args[0][0]), 10)
+            digest.add_epss([self.row(f"Story {n} CVE-2026-{n:04d} CVE-2027-{n:04d}") for n in range(1, 200)])
+            self.assertEqual(len(e.call_args[0][0]), 150)
+
+    def test_chip_wording_bands_and_links(self):
+        r = dict(epss=[("CVE-2026-0001", 0.94, 0.99), ("CVE-2026-0002", 0.2, 0.97), ("CVE-2026-0003", 0.016, 0.77),
+                       ("CVE-2026-0004", 0.0002, 0.1), ("CVE-2026-0005", 0.0001, 0.1)])
+        h = digest.epss_chips(r)
+        self.assertEqual(h.count('class="chip'), 3)                    # three at most
+        self.assertIn('class="chip hi"', h)
+        self.assertIn('class="chip mid"', h)
+        self.assertIn('class="chip lo"', h)
+        self.assertIn("CVE-2026-0001 &middot; EPSS 94%", h)
+        self.assertIn("EPSS 20%", h)
+        self.assertIn("EPSS 1.6%", h)
+        self.assertIn('href="https://nvd.nist.gov/vuln/detail/CVE-2026-0001"', h)
+        self.assertIn("EPSS &lt;0.1%", digest.epss_chips(dict(epss=[("CVE-2026-1", 0.0002, 0.1)])))
+        top = digest.epss_chips(dict(epss=[("CVE-2024-3400", 0.99999, 1.0)]))
+        self.assertIn("EPSS &gt;99%", top)                              # never "100%": it is an estimate
+        self.assertIn("Higher than 99% of scored CVEs", top)
+        self.assertEqual(digest.epss_chips({}), "")
+
+    def test_chips_show_on_the_lead_and_the_grid(self):
+        def r(n, **kw):
+            return dict(id=str(n), title=f"Story {n}", link=f"http://x.test/{n}", source="S", section="Tech", score=4,
+                        kind="news", summary="body text of the story", published=datetime.now(timezone.utc).isoformat(),
+                        also=[], n_sources=1, **kw)
+        rows = [r(1, epss=[("CVE-2026-0001", 0.9, 0.99)]), r(2), r(3, epss=[("CVE-2026-0003", 0.3, 0.9)])]
+        page, _, _ = digest.render(rows, 3, "2026-12-15-0800", ["Tech"], 1, datetime.now(digest.TZ))
+        self.assertIn("CVE-2026-0001 &middot; EPSS 90%", page)
+        self.assertIn("CVE-2026-0003 &middot; EPSS 30%", page)
+        self.assertIn("img-src data:", page)                          # still no remote content on the page itself
+
+
+class TestPatchTuesday(unittest.TestCase):
+    def test_the_second_tuesday(self):
+        d = digest.patch_tuesday
+        self.assertEqual(d(2026, 12), date(2026, 12, 8))
+        self.assertEqual(d(2025, 12), date(2025, 12, 9))              # real Patch Tuesdays
+        self.assertEqual(d(2024, 12), date(2024, 12, 10))
+        self.assertEqual(d(2026, 1), date(2026, 1, 13))
+        self.assertEqual(d(2026, 9), date(2026, 9, 8))                # month starting on a Tuesday
+        for y in (2025, 2026, 2027):
+            for m in range(1, 13):
+                pt = d(y, m)
+                self.assertEqual((pt.weekday(), (pt.day - 1) // 7), (1, 1))
+
+    def test_the_note_runs_from_three_days_before_to_two_days_after(self):
+        note = digest.patch_note
+        self.assertEqual(note(date(2026, 12, 4)), "")                       # four days before
+        self.assertIn("in 3 days (Tuesday 8 December)", note(date(2026, 12, 5)))
+        self.assertIn("tomorrow", note(date(2026, 12, 7)))
+        self.assertIn("Patch Tuesday is today", note(date(2026, 12, 8)))
+        self.assertIn("exploited", note(date(2026, 12, 8)))
+        self.assertIn("yesterday", note(date(2026, 12, 9)))
+        self.assertIn("two days ago", note(date(2026, 12, 10)))
+        self.assertEqual(note(date(2026, 12, 11)), "")
+        self.assertEqual(note(date(2026, 12, 31)), "")
+        self.assertEqual(note(date(2027, 1, 1)), "")
+
+    def test_it_can_be_switched_off(self):
+        with mock.patch.object(digest, "PATCH_TUESDAY", False):
+            self.assertEqual(digest.patch_note(date(2026, 12, 8)), "")
+
+    def test_the_banner_appears_on_the_page_and_is_escaped(self):
+        row = dict(id="1", title="Story", link="http://x.test/1", source="S", section="Tech", score=4, kind="news",
+                   summary="body text of the story", published=datetime.now(timezone.utc).isoformat(), also=[], n_sources=1)
+        started = datetime.now(digest.TZ)
+        page, _, _ = digest.render([row], 1, "2026-12-08-0800", ["Tech"], 1, started, note="Patch Tuesday is today <b>x</b>")
+        self.assertIn('<div class="tag">Patch Tuesday</div>Patch Tuesday is today &lt;b&gt;x&lt;/b&gt;', page)
+        self.assertIn("https://msrc.microsoft.com/update-guide/", page)
+        page, _, _ = digest.render([row], 1, "2026-12-08-0800", ["Tech"], 1, started)
+        self.assertNotIn("Patch Tuesday", page)
+        self.assertIsNone(digest.render([], 0, "2026-12-08-0800", ["Tech"], 1, started, note="Patch Tuesday is today"))
+
+
+class TestFlash(unittest.TestCase):
+    URL = "http://flash.test/alerts.rss?token=SECRET"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.config = os.path.join(self.tmp, "config")
+        os.makedirs(self.config)
+        with open(os.path.join(self.config, "interests.md"), "w") as f:
+            f.write("## Vulnerabilities\nBugs.\n\n## Priority\n- fortigate\n- netscaler\n")
+        self.items = []
+        self.error = None
+        self.deliver = True
+        self.sent = []
+
+        def fetch(url):
+            if self.error:
+                raise self.error
+            return feedparser.parse(self.xml().encode())
+
+        def notify(title, message, click="", priority=3, tags=None):
+            self.sent.append(dict(title=title, message=message, click=click, priority=priority))
+            return self.deliver
+        for p in (mock.patch.object(digest, "DATA", self.tmp), mock.patch.object(digest, "CONFIG", self.config),
+                  mock.patch.object(digest, "FLASH_FEED", self.URL), mock.patch.object(digest, "fetch", fetch),
+                  mock.patch.object(digest, "notify", notify)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def xml(self):
+        body = "".join(f"<item><title>{t}</title><link>{l}</link></item>" for t, l in self.items)
+        return f'<?xml version="1.0"?><rss version="2.0"><channel><title>NCSC Alerts</title>{body}</channel></rss>'
+
+    def add(self, title, n=None):
+        self.items.insert(0, (title, f"http://flash.test/{n or len(self.items) + 1}.pdf"))   # newest first, like the real feed
+
+    def test_the_first_check_only_records_what_is_already_there(self):
+        self.add("Old alert one")
+        self.add("Old alert two")
+        self.assertEqual(digest.flash_check(), 0)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(digest.flash_check(), 0)                      # still nothing new
+
+    def test_a_new_item_is_pushed_once_with_its_link(self):
+        self.add("Old alert")
+        digest.flash_check()
+        self.add("Critical Vulnerability in Acme Router (CVE-2026-1)")
+        self.assertEqual(digest.flash_check(), 1)
+        self.assertEqual(len(self.sent), 1)
+        a = self.sent[0]
+        self.assertEqual(a["title"], "Flash alert: Critical Vulnerability in Acme Router (CVE-2026-1)")
+        self.assertEqual(a["click"], "http://flash.test/2.pdf")
+        self.assertEqual((a["priority"], a["message"]), (4, "NCSC Alerts"))
+        self.assertEqual(digest.flash_check(), 0)                      # not repeated
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_priority_keyword_makes_it_urgent_and_is_named(self):
+        self.add("Old alert")
+        digest.flash_check()
+        self.add("Critical Vulnerability in Fortinet FortiGate (CVE-2026-2)")
+        self.add("Vulnerability in Citrix NetScaler Gateway")
+        digest.flash_check()
+        self.assertEqual([a["priority"] for a in self.sent], [5, 5])
+        self.assertIn("Priority: fortigate", self.sent[0]["message"])
+        self.assertIn("Priority: netscaler", self.sent[1]["message"])
+
+    def test_oldest_goes_first_so_the_newest_ends_up_on_top(self):
+        self.add("Old")
+        digest.flash_check()
+        self.add("Second alert")
+        self.add("Third alert")                                        # listed first in the feed (newest)
+        digest.flash_check()
+        self.assertEqual([a["title"] for a in self.sent], ["Flash alert: Second alert", "Flash alert: Third alert"])
+
+    def test_a_push_that_failed_is_retried_on_the_next_check(self):
+        self.add("Old")
+        digest.flash_check()
+        self.add("Critical Vulnerability in Acme")
+        self.deliver = False
+        self.assertEqual(digest.flash_check(), 0)
+        self.deliver = True
+        self.assertEqual(digest.flash_check(), 1)
+        self.assertEqual(len(self.sent), 2)                            # tried twice, delivered once
+        self.assertEqual(digest.flash_check(), 0)
+
+    def test_a_flood_goes_out_as_one_summary(self):
+        self.add("Old")
+        digest.flash_check()
+        for n in range(digest.FLASH_MAX + 3):
+            self.add(f"New alert {n}")
+        self.assertEqual(digest.flash_check(), digest.FLASH_MAX + 3)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn(f"{digest.FLASH_MAX + 3} new alerts", self.sent[0]["title"])
+        self.assertEqual(digest.flash_check(), 0)
+
+    def test_an_empty_or_broken_feed_does_not_count_as_the_first_check(self):
+        self.error = requests.ConnectionError("down")
+        self.assertEqual(digest.flash_check(), 0)
+        self.error = None
+        self.assertEqual(digest.flash_check(), 0)                      # empty feed
+        self.add("Listed when the feed came back")
+        self.assertEqual(digest.flash_check(), 0)                      # this is the baseline: silent
+        self.assertEqual(self.sent, [])
+        self.add("Really new")
+        self.assertEqual(digest.flash_check(), 1)
+
+    def test_junk_items_are_ignored(self):
+        self.add("Old")
+        digest.flash_check()
+        self.items.insert(0, ("Scripted link", "javascript:alert(1)"))
+        self.items.insert(0, ("", "http://flash.test/blank"))
+        self.assertEqual(digest.flash_check(), 0)
+
+    def test_the_feed_going_down_alerts_after_a_while_and_again_when_it_is_back(self):
+        self.add("Old")
+        digest.flash_check()
+        self.error = requests.ConnectionError("down")
+        with mock.patch.object(digest, "FLASH_FAIL_AFTER", 3):
+            digest.flash_check()
+            digest.flash_check()
+            self.assertEqual(self.sent, [])                            # a blip: nothing yet
+            digest.flash_check()
+            self.assertEqual(len(self.sent), 1)
+            self.assertIn("1 feed failing", self.sent[0]["title"])
+            self.assertNotIn("SECRET", self.sent[0]["message"])        # the token never leaves the app
+            digest.flash_check()
+            self.assertEqual(len(self.sent), 1)                        # not repeated
+            self.error = None
+            digest.flash_check()
+            self.assertEqual(len(self.sent), 2)
+            self.assertIn("working again", self.sent[1]["title"])
+
+    def test_the_database_holds_no_url_or_token(self):
+        self.add("Old")
+        digest.flash_check()
+        with contextlib.closing(digest.open_db()) as db:
+            dump = " ".join(str(tuple(r)) for t in ("flash", "feed_health") for r in db.execute(f"SELECT * FROM {t}"))
+        self.assertNotIn("SECRET", dump)
+        self.assertNotIn("flash.test/alerts", dump)
+
+    def test_priority_words_must_be_whole_words(self):
+        self.assertEqual(digest.priority_hits("FortiGate and Netscaler", ["fortigate", "netscaler"]), ["fortigate", "netscaler"])
+        self.assertEqual(digest.priority_hits("Fortigated nonsense", ["fortigate"]), [])
+
+    def test_a_missing_interests_file_does_not_stop_the_alerts(self):
+        os.remove(os.path.join(self.config, "interests.md"))
+        self.add("Old")
+        digest.flash_check()
+        self.add("Critical Vulnerability in Acme")
+        self.assertEqual(digest.flash_check(), 1)
+        self.assertEqual(self.sent[0]["priority"], 4)
+
+    @unittest.skipIf(digest.fcntl is None, "flock is Linux only")
+    def test_a_check_is_skipped_while_a_run_holds_the_lock(self):
+        with digest.run_lock() as got:
+            self.assertTrue(got)
+            self.assertFalse(digest.flash_job())
+        self.assertTrue(digest.flash_job())
+
+
+class TestNotify(unittest.TestCase):
+    def test_delivery_result_is_reported(self):
+        with mock.patch.object(digest, "NTFY_URL", "http://ntfy.test"), mock.patch.object(digest, "NTFY_TOPIC", "t"):
+            with mock.patch.object(digest.requests, "post", side_effect=requests.ConnectionError("x")):
+                self.assertFalse(digest.notify("t", "m"))
+            with mock.patch.object(digest.requests, "post") as post:
+                self.assertTrue(digest.notify("t", "m"))
+                post.assert_called_once()
+        with mock.patch.object(digest, "NTFY_URL", ""):
+            self.assertTrue(digest.notify("t", "m"))                   # ntfy not configured: nothing to retry
+
+
+class TestScheduler(unittest.TestCase):
+    def test_what_comes_next(self):
+        now = datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc)
+        run, soon, late = now + timedelta(hours=3), now + timedelta(minutes=30), now + timedelta(hours=5)
+        self.assertEqual(digest.next_wake(run, None), (run, False, True))          # flash off: as before
+        self.assertEqual(digest.next_wake(run, soon), (soon, True, False))         # a flash check comes first
+        self.assertEqual(digest.next_wake(run, late), (run, False, True))          # the edition comes first
+        self.assertEqual(digest.next_wake(run, run), (run, True, True))            # both at once
+
+
+class TestSectionBlocks(unittest.TestCase):
+    ORDER = ["Vulnerabilities", "Security News", "Tech News", "Homelab"]
+
+    def row(self, n, section, score=4, **kw):
+        return dict(id=str(n), title=f"Story {n}", link=f"http://x.test/{n}", source="S", section=section, score=score,
+                    kind="news", summary="body text of the story", published=f"2026-12-15T{n % 24:02d}:00:00+00:00",
+                    also=[], n_sources=1, **kw)
+
+    def page(self, rows, **kw):
+        return digest.render(rows, len(rows), "2026-12-15-0800", self.ORDER, 3, datetime.now(digest.TZ), **kw)[0]
+
+    def test_stories_after_the_leads_sit_under_a_heading_per_section_in_interests_order(self):
+        rows = [self.row(1, "Security News", 5), self.row(2, "Security News", 5),      # the two leads
+                self.row(3, "Homelab", 4), self.row(4, "Vulnerabilities", 3), self.row(5, "Tech News", 4),
+                self.row(6, "Vulnerabilities", 4), self.row(7, "Homelab", 2)]
+        page = self.page(rows)
+        heads = [h for h in ("Vulnerabilities", "Security News", "Tech News", "Homelab") if f'<h2 class="sec">{h}</h2>' in page]
+        self.assertEqual(heads, ["Vulnerabilities", "Tech News", "Homelab"])            # no block for the leads' section
+        pos = [page.index(f'<h2 class="sec">{h}</h2>') for h in heads]
+        self.assertEqual(pos, sorted(pos))
+        self.assertNotIn("More stories, ranked", page)
+        v = page[pos[0]:pos[1]]
+        self.assertLess(v.index("Story 6"), v.index("Story 4"))                         # best first inside a block
+        self.assertNotIn(">Vulnerabilities</div>", v)                                    # the heading says it, the kicker does not repeat it
+
+    def test_a_block_is_left_out_when_empty_and_an_unknown_section_still_shows(self):
+        rows = [self.row(1, "Tech News", 5), self.row(2, "Tech News", 5), self.row(3, "Retired Section", 3),
+                self.row(4, "tech news", 3)]                                              # case differences do not split a block
+        page = self.page(rows)
+        self.assertNotIn('<h2 class="sec">Vulnerabilities</h2>', page)
+        self.assertEqual(page.count('<h2 class="sec">Tech News</h2>'), 1)
+        self.assertIn('<h2 class="sec">Retired Section</h2>', page)
+        self.assertLess(page.index('<h2 class="sec">Tech News</h2>'), page.index('<h2 class="sec">Retired Section</h2>'))
+
+    def test_the_kicker_keeps_the_tags_and_drops_the_section_name(self):
+        r = dict(self.row(1, "Tech News", critical=True), kind="howto")
+        self.assertEqual(digest.label(r, section=False),
+                         '<div class="kicker"><span class="alert">Exploited RCE</span> how-to</div>')
+        self.assertIn("Tech News &middot; how-to", digest.label(r))
+        self.assertEqual(digest.label(self.row(2, "Tech News"), section=False), "")      # nothing to say: no empty line
+
+    def test_the_old_flat_grid_is_still_there_behind_the_switch(self):
+        rows = [self.row(n, "Tech News", 5) for n in (1, 2, 3, 4)]
+        with mock.patch.object(digest, "GROUP_SECTIONS", False):
+            page = self.page(rows)
+        self.assertIn("More stories, ranked", page)
+        self.assertIn(">Tech News</div>", page)                                         # each story names its section again
+        self.assertNotIn('<h2 class="sec">Tech News</h2>', page)
+
+    def test_tips_and_the_leads_are_untouched(self):
+        rows = [self.row(1, "Tech News", 5), self.row(2, "Tech News", 5), self.row(3, "Homelab", 4),
+                dict(self.row(4, "Homelab", 4), kind="tip", title="How to harden SSH", summary="Disable password logins and enable keys")]
+        page = self.page(rows)
+        self.assertIn("Tips of the day", page)
+        self.assertEqual(page.count("How to harden SSH"), 1)
+        self.assertIn("Tech News</div><h2>", page)                                      # a lead still names its section
+
+
+class Stop(Exception):
+    pass
+
+
+class TestServe(unittest.TestCase):
+    """serve() against a fake clock: sleeping moves the clock, nothing really waits."""
+
+    def simulate(self, flash_feed, events):
+        clock = [datetime(2026, 12, 16, 5, 0, tzinfo=digest.TZ)]
+        log = []
+
+        class Fake(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock[0]
+
+        def sleep(secs):
+            clock[0] += timedelta(seconds=secs)
+            if len(log) >= events:
+                raise Stop
+
+        def mark(name):
+            def fire(*a, **k):
+                log.append(f"{name} {clock[0]:%H:%M}")
+                clock[0] += timedelta(minutes=1)                      # an edition takes a little while
+            return fire
+        with mock.patch.object(digest, "datetime", Fake), mock.patch.object(digest.time, "sleep", sleep), \
+                mock.patch.object(digest, "safe_run", mark("run")), mock.patch.object(digest, "safe_flash", mark("flash")), \
+                mock.patch.object(digest, "FLASH_FEED", flash_feed), mock.patch.object(digest, "FLASH_EVERY", 60), \
+                mock.patch.object(digest, "RUN_ON_START", False):
+            with self.assertRaises(Stop):
+                digest.serve([(6, 30)])
+        return log
+
+    def test_flash_checks_run_between_editions_and_the_edition_still_fires_on_time(self):
+        log = self.simulate("http://flash.test/a.rss", 5)
+        self.assertEqual([e.split()[0] for e in log], ["flash", "flash", "run", "flash", "flash"])
+        self.assertEqual(log[2], "run 06:30")                         # not delayed by the checks around it
+
+    def test_without_a_flash_feed_only_editions_run(self):
+        log = self.simulate("", 2)
+        self.assertEqual(log, ["run 06:30", "run 06:30"])              # the second is the next day's edition
 
 
 if __name__ == "__main__":

@@ -36,6 +36,11 @@ https://grahamcluley.com/feed/
 https://www.bleepingcomputer.com/feed/
 https://isc.sans.edu/rssfeed.xml
 https://therecord.media/feed
+https://blog.talosintelligence.com/rss/
+https://unit42.paloaltonetworks.com/feed/
+https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/
+https://googleprojectzero.blogspot.com/feeds/posts/default
+https://thedfirreport.com/feed/
 
 # Tech
 https://www.404media.co/rss/

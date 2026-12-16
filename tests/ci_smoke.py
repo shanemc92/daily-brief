@@ -94,7 +94,7 @@ class Harness:
         self.write("config/feeds.txt", f"{base}/feed.xml\n")
         self.write("config/interests.md", "## Tech\nGadgets, computers and science.\n\n## Ignore\n- sponsored\n")
         self.env = {"OLLAMA_URL": base, "MODEL": MODEL, "TZ": "UTC", "S3_BUCKET": "brief", "S3_ENDPOINT": base,
-                    "S3_ACCESS_KEY": "AKIDEXAMPLE", "S3_SECRET_KEY": "secret"}
+                    "S3_ACCESS_KEY": "AKIDEXAMPLE", "S3_SECRET_KEY": "secret", "EPSS": "0"}  # no real network in CI
 
     def fresh_state(self):
         self.n = getattr(self, "n", 0) + 1
@@ -107,8 +107,8 @@ class Harness:
         with open(os.path.join(self.tmp, rel), "w") as f:
             f.write(text)
 
-    def cmd(self, *args, reports_ro=False, detach=None, scheduled=False):
-        env = dict(self.env, **({"SCHEDULE": "23:59"} if scheduled else {}))
+    def cmd(self, *args, reports_ro=False, detach=None, scheduled=False, extra_env=None):
+        env = dict(self.env, **({"SCHEDULE": "23:59"} if scheduled else {}), **(extra_env or {}))
         if self.image:
             c = ["docker", "run", "--network", "host", "--read-only", "--cap-drop", "ALL",
                  "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp", "--user", "1000:1000",
@@ -168,6 +168,17 @@ def main():
         r = h.run("--now")
         check(r.returncode == 0 and len(reports(h.reports)) == 1 and "nothing new" in r.stdout,
               "second run finds nothing new", r.stdout + r.stderr)
+
+        # 2b. flash alerts: the first check only records what the feed holds, the next one finds nothing new
+        flash = {"FLASH_FEED": f"{h.base}/feed.xml"}
+        r = h.run("--flash", extra_env=flash)
+        check(r.returncode == 0 and "existing items recorded" in r.stdout and "flash alert:" not in r.stdout,
+              "the first flash check only records the feed", r.stdout + r.stderr)
+        r = h.run("--flash", extra_env=flash)
+        check(r.returncode == 0 and "flash alert:" not in r.stdout and "recorded" not in r.stdout,
+              "a second flash check finds nothing new", r.stdout + r.stderr)
+        r = h.run("--flash")
+        check(r.returncode != 0 and "FLASH_FEED is not set" in r.stderr, "--flash without FLASH_FEED is refused", r.stdout + r.stderr)
 
         # 3. a run that cannot write its report fails loudly and loses nothing
         h.fresh_state()  # new data and reports folders: files the container made belong to uid 1000, not us

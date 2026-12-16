@@ -80,6 +80,14 @@ PUZZLE_URL = os.environ.get("PUZZLE_URL", "").strip()        # daily puzzle page
 COMIC_FEED = os.environ.get("COMIC_FEED", "").strip()      # e.g. https://xkcd.com/atom.xml, empty = no comic
 PRIORITY_BOOST = float(os.environ.get("PRIORITY_BOOST", "2"))  # rank bonus for a story that mentions a "## Priority" keyword
 MAX_STORIES = int(os.environ.get("MAX_STORIES", "30"))
+FLASH_FEED = os.environ.get("FLASH_FEED", "").strip()          # ONE feed polled between editions: each new item is pushed to ntfy at once; empty = off
+FLASH_EVERY = max(10, int(os.environ.get("FLASH_EVERY", "60")))  # minutes between flash checks
+FLASH_FAIL_AFTER = max(3, round(360 / FLASH_EVERY))           # failed checks in a row (about 6 hours) before "flash feed down"
+FLASH_MAX = 5                                                  # separate messages per check; more than that goes out as one summary
+EPSS = os.environ.get("EPSS", "1") != "0"                      # exploit-likelihood chips beside CVEs (FIRST EPSS: public, no key)
+EPSS_URL = os.environ.get("EPSS_URL", "https://api.first.org/data/v1/epss").strip()
+PATCH_TUESDAY = os.environ.get("PATCH_TUESDAY", "1") != "0"   # a banner around Microsoft's monthly security release
+GROUP_SECTIONS = os.environ.get("GROUP_SECTIONS", "1") != "0"  # the stories after the two leads, one block per section (0 = one ranked grid)
 
 
 def parse_shares(raw):
@@ -152,9 +160,10 @@ def ping(suffix=""):
 
 
 def notify(title, message, click="", priority=3, tags=None):
-    """Publish to ntfy as JSON (safe for any characters in titles). Never raises."""
+    """Publish to ntfy as JSON (safe for any characters in titles). Never raises. False only when ntfy is
+    configured and the delivery failed (so a caller that must not lose a message can try again later)."""
     if not (NTFY_URL and NTFY_TOPIC):
-        return
+        return True
     body = {"topic": NTFY_TOPIC, "title": title, "message": message,
             "priority": priority, "tags": tags or []}
     if click:
@@ -162,8 +171,10 @@ def notify(title, message, click="", priority=3, tags=None):
     headers = {"Authorization": f"Bearer {NTFY_TOKEN}"} if NTFY_TOKEN else {}
     try:
         requests.post(NTFY_URL, json=body, headers=headers, timeout=10).raise_for_status()
+        return True
     except requests.RequestException as e:
         log(f"ntfy failed: {type(e).__name__}")
+        return False
 
 
 class _Text(HTMLParser):
@@ -283,6 +294,8 @@ def open_db(memory=False):
         """CREATE TABLE IF NOT EXISTS feed_health(
             key TEXT PRIMARY KEY, label TEXT, fails INTEGER, alerted INTEGER, error TEXT, last TEXT)"""
     )
+    db.execute(  # flash alerts already pushed: a hash of the item link, plus one 'feed:<hash>' marker per flash feed
+        """CREATE TABLE IF NOT EXISTS flash(key TEXT PRIMARY KEY, title TEXT, first TEXT)""")
     cols = {r[1] for r in db.execute("PRAGMA table_info(items)")}
     if "edition" not in cols:  # v1 database: one report per day
         db.execute("ALTER TABLE items ADD COLUMN edition TEXT")
@@ -291,6 +304,8 @@ def open_db(memory=False):
     db.execute("DELETE FROM items WHERE substr(edition,1,10) < ?", (cutoff,))
     db.execute("DELETE FROM feed_health WHERE substr(last,1,10) < ?",  # a feed dropped from feeds.txt while failing
                ((datetime.now(TZ) - timedelta(days=90)).date().isoformat(),))
+    db.execute("DELETE FROM flash WHERE key NOT LIKE 'feed:%' AND substr(first,1,10) < ?",  # a feed holds months of items: keep long
+               ((datetime.now(TZ) - timedelta(days=730)).date().isoformat(),))
     db.commit()
     return db
 
@@ -416,8 +431,9 @@ class FeedHealth:
     def __init__(self, db):
         self.db, self.failed, self.recovered = db, [], []
 
-    def seen(self, url, error=None, label=""):
-        """Record one feed's outcome for this run: error is None when it loaded, else a short description."""
+    def seen(self, url, error=None, label="", after=None):
+        """Record one feed's outcome for this run: error is None when it loaded, else a short description.
+        after: failures in a row before the first alert (default FEED_ALERT_AFTER)."""
         key = hashlib.sha1(url.encode()).hexdigest()
         label = label or safe_url(url)
         row = self.db.execute("SELECT fails, alerted FROM feed_health WHERE key=?", (key,)).fetchone()
@@ -429,7 +445,7 @@ class FeedHealth:
             return
         fails = (row["fails"] if row else 0) + 1
         alerted = bool(row and row["alerted"])
-        if fails >= FEED_ALERT_AFTER and not alerted:
+        if fails >= (after or FEED_ALERT_AFTER) and not alerted:
             alerted = True
             self.failed.append((label, error))
         self.db.execute("INSERT OR REPLACE INTO feed_health(key,label,fails,alerted,error,last) VALUES (?,?,?,?,?,?)",
@@ -1113,14 +1129,107 @@ def is_critical(members, model_says):
     return bool(RCE_RE.search(t) and EXPLOITED_RE.search(t) and (UNAUTH_RE.search(t) or model_says))
 
 
+def priority_hits(text, priority):
+    """The '## Priority' keywords that appear in text, as whole words."""
+    t = text.lower()
+    return [k for k in priority if re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", t)]
+
+
 def matches_priority(members, priority):
-    t = texts(members).lower()
-    return any(re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", t) for k in priority)
+    return bool(priority_hits(texts(members), priority))
 
 
 TIP_RE = re.compile(r"how to|\btips?\b|harden|configur|enable|disable|setting|best practice|checklist|guide|tutorial|"
                     r"step-by-step|now available|generally available|new feature|introduc|policy|baseline|"
                     r"secure your|lock down|prevent|mitigat|\bfix\b|protect", re.I)
+
+
+# ---------- EPSS: how likely is each CVE to be exploited ----------
+
+def epss_scores(cves):
+    """{'CVE-2026-0342': (probability, percentile)} for the CVEs FIRST scores (it leaves out ones it does not know).
+    Public data, no key: only the CVE numbers are sent, 50 per request. Any failure just means no chips."""
+    out = {}
+    if urlparse(EPSS_URL).scheme not in ("http", "https"):
+        return out
+    ids = sorted({c.upper() for c in cves})
+    for i in range(0, len(ids), 50):
+        try:
+            data = json.loads(download(f"{EPSS_URL}?cve={','.join(ids[i:i + 50])}", limit=MB, what="EPSS"))["data"]
+            for d in data:
+                out[d["cve"].upper()] = (float(d["epss"]), float(d["percentile"]))
+        except Exception as e:  # network, bad JSON, odd field: the chips are a bonus, never worth failing a run
+            log(f"EPSS skipped: {why(e)}")
+            break
+    return out
+
+
+def add_epss(rows):
+    """Give each story that mentions CVEs r['epss'] = [(CVE, probability, percentile), ...], most likely first."""
+    if not (EPSS and EPSS_URL):
+        return
+    per_row = [list(dict.fromkeys(c.upper() for c in CVE_RE.findall(f"{r['title']} {r['summary']}".lower())))[:10]
+               for r in rows]
+    wanted = list(dict.fromkeys(c for ids in per_row for c in ids))[:150]
+    if not wanted:
+        return
+    scores = epss_scores(wanted)
+    log(f"EPSS: {len(scores)} of {len(wanted)} CVEs scored")
+    for r, ids in zip(rows, per_row):
+        found = sorted(((c,) + scores[c] for c in ids if c in scores), key=lambda t: -t[1])
+        if found:
+            r["epss"] = found
+
+
+def epss_chips(r):
+    """Up to three 'CVE-... EPSS 94%' chips for a story, most likely first; each links to the NVD entry."""
+    out = []
+    for cve, p, pct in r.get("epss", ())[:3]:
+        text = ("&gt;99%" if p >= 0.995 else "&lt;0.1%" if p < 0.001 else f"{p * 100:.0f}%" if p >= 0.1 else f"{p * 100:.1f}%")
+        band = "hi" if p >= 0.5 else "mid" if p >= 0.1 else "lo"
+        tip = (f"EPSS: the estimated chance this CVE is exploited in the next 30 days. "
+               f"Higher than {min(99, int(pct * 100))}% of scored CVEs. Source: FIRST.org")
+        out.append(f'<a class="chip {band}" href="https://nvd.nist.gov/vuln/detail/{esc(cve)}" title="{esc(tip)}" '
+                   f'rel="noopener noreferrer">{esc(cve)} &middot; EPSS {text}</a>')
+    return f'<div class="cves">{"".join(out)}</div>' if out else ""
+
+
+# ---------- Patch Tuesday ----------
+
+MSRC = "https://msrc.microsoft.com/update-guide/"
+
+
+def patch_tuesday(year, month):
+    """The second Tuesday: Microsoft's monthly security release, which Adobe, SAP, Fortinet and Ivanti line up with."""
+    first = date(year, month, 1)
+    return first + timedelta(days=(1 - first.weekday()) % 7 + 7)
+
+
+def patch_note(day):
+    """One line for the three days before, the day of and the two days after Patch Tuesday; '' on any other day."""
+    if not PATCH_TUESDAY:
+        return ""
+    pt = patch_tuesday(day.year, day.month)
+    n = (day - pt).days
+    who = "Microsoft, Adobe, SAP, Fortinet, Ivanti and others"
+    if -3 <= n < 0:
+        when = "tomorrow" if n == -1 else f"in {-n} days"
+        return f"Patch Tuesday is {when} ({pt:%A} {pt.day} {pt:%B}): {who} publish their monthly security updates."
+    if n == 0:
+        return (f"Patch Tuesday is today: {who} publish their monthly security updates. "
+                "Check which of the bugs they fix are already being exploited.")
+    if 0 < n <= 2:
+        when = "yesterday" if n == 1 else "two days ago"
+        return (f"Patch Tuesday was {when}. Exploits for freshly fixed bugs often follow within days, "
+                "so check the updates are applied.")
+    return ""
+
+
+def note_html(text):
+    if not text:
+        return ""
+    return (f'<div class="banner"><div class="tag">Patch Tuesday</div>{esc(text)} '
+            f'<a href="{MSRC}" rel="noopener noreferrer">Microsoft Update Guide</a></div>')
 
 
 # ---------- report ----------
@@ -1139,10 +1248,14 @@ def meta(r):
             + (f" &middot; {n} sources" if n > 1 else "") + "</div>")
 
 
-def label(r):
+def label(r, section=True):
+    """The small red line above a headline: the Exploited RCE tag, the section (left out under its own heading), the kind."""
     kind = {"howto": " &middot; how-to", "tip": " &middot; tip", "promo": " &middot; vendor"}.get(r.get("kind"), "")
     alert = '<span class="alert">Exploited RCE</span> ' if r.get("critical") else ""
-    return f'<div class="kicker">{alert}{esc(r["section"])}{kind}</div>'
+    if not section:
+        kind = kind.replace(" &middot; ", "", 1)
+    text = f"{alert}{esc(r['section']) if section else ''}{kind}"
+    return f'<div class="kicker">{text}</div>' if text.strip() else ""
 
 
 def also(r):
@@ -1154,11 +1267,11 @@ def also(r):
     return f'<div class="also">Also reported by {links}</div>'
 
 
-def story(r, summary_len=260, tag="h3"):
+def story(r, summary_len=260, tag="h3", section=True):
     summ = f"<p>{esc(trunc(r['summary'], summary_len))}</p>" if r["summary"] else ""
     return (
-        f'<article class="story">{label(r)}<{tag}><a href="{esc(r["link"])}" rel="noopener noreferrer">'
-        f'{esc(r["title"])}</a></{tag}>{meta(r)}{summ}{also(r)}</article>'
+        f'<article class="story">{label(r, section)}<{tag}><a href="{esc(r["link"])}" rel="noopener noreferrer">'
+        f'{esc(r["title"])}</a></{tag}>{meta(r)}{epss_chips(r)}{summ}{also(r)}</article>'
     )
 
 
@@ -1171,6 +1284,20 @@ def banner(highlights):
         f' <span class="when">{esc(local_time(h["published"]))}</span></li>'
         for h in highlights)
     return f'<div class="banner"><div class="tag">New on your watchlist</div><ul>{items}</ul></div>'
+
+
+def grouped(rows, order):
+    """rows, best first -> one block per section, in the order of interests.md, best first inside each block.
+    A section with nothing in it is left out; one no longer in interests.md still gets its block, at the end."""
+    names = list(order)
+    lower = {n.lower(): n for n in names}
+    groups = {}
+    for r in rows:
+        groups.setdefault(lower.get(r["section"].lower(), r["section"]), []).append(r)
+    names += [n for n in groups if n not in names]
+    return "".join(f'<section class="grp"><h2 class="sec">{esc(n)}</h2><div class="rank">'
+                   + "".join(story(r, section=False) for r in groups[n]) + "</div></section>"
+                   for n in names if n in groups)
 
 
 def pick_stories(ranked, limit):
@@ -1233,7 +1360,7 @@ def relief_html(comic, fun, word=None):
     return '<section class="relief"><h2 class="sec">Entertainment</h2>' + "".join(parts) + "</section>"
 
 
-def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=None, fun=None, word=None):
+def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=None, fun=None, word=None, note=""):
     """rows: this run's kept stories. Return (html, story_count, lead_title), or None if empty."""
     # tips: practical how-to / configuration / hardening pieces, lifted out of the ranking, best few at the bottom.
     # The model must call it a tip AND the wording must look like one, so plain news never lands here.
@@ -1256,22 +1383,24 @@ def render(rows, read, edition, order, n_feeds, started, highlights=(), comic=No
     rows = pick_stories(ranked, MAX_STORIES)
     rows.sort(key=lambda r: (rank(r), r["published"]), reverse=True)
     if not rows:
-        return _page(banner(highlights) + tail, len(tips), read, edition, n_feeds, started), 0, ""
+        return _page(note_html(note) + banner(highlights) + tail, len(tips), read, edition, n_feeds, started), 0, ""
     lead, rest = rows[0], rows[2:]
     # two big stories side by side, then everything else in the ranked grid
     def big(r):
         return (
             f'<article class="lead">{label(r)}'
             f'<h2><a href="{esc(r["link"])}" rel="noopener noreferrer">{esc(r["title"])}</a></h2>'
-            + meta(r)
+            + meta(r) + epss_chips(r)
             + (f'<p>{esc(trunc(r["summary"], 420))}</p>' if r["summary"] else "") + also(r) + "</article>"
         )
     pair = [big(lead)] + ([big(rows[1])] if len(rows) > 1 else [])
     body = f'<div class="front{" solo" if len(pair) == 1 else ""}">{"".join(pair)}</div>'
-    if rest:
+    if rest and GROUP_SECTIONS:
+        body += grouped(rest, order)
+    elif rest:
         body += '<section><h2 class="sec">More stories, ranked</h2><div class="rank">' + "".join(
             story(r) for r in rest) + "</div></section>"
-    return _page(banner(highlights) + body + tail, len(rows) + len(tips), read, edition, n_feeds, started), len(rows), lead["title"]
+    return _page(note_html(note) + banner(highlights) + body + tail, len(rows) + len(tips), read, edition, n_feeds, started), len(rows), lead["title"]
 
 
 def _page(body, n_rows, read, edition, n_feeds, started):
@@ -1339,6 +1468,12 @@ a:hover{text-decoration:underline}
 .relief .credit a{text-decoration:underline;text-underline-offset:2px}
 .relief summary{cursor:pointer;font-size:.82rem;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin-top:.35rem}
 .banner a{text-decoration:underline;text-underline-offset:2px}
+.cves{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}
+.chip{font:600 .68rem/1.4 Arial,Helvetica,sans-serif;letter-spacing:.03em;padding:1px 6px;border:1px solid var(--soft);color:var(--muted)}
+.chip.mid{border-color:var(--accent);color:var(--accent)}
+.chip.hi{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip:hover{text-decoration:underline}
+.banner+.banner{margin-top:8px}
 .also{font-size:.74rem;color:var(--muted);margin-top:8px;padding-top:4px;border-top:1px dotted var(--soft);line-height:1.4}
 .also a{text-decoration:underline;text-underline-offset:2px}
 .meta{font-size:.78rem;color:var(--muted);font-style:italic;margin:2px 0 6px}
@@ -1351,6 +1486,9 @@ a:hover{text-decoration:underline}
 .story p{margin:.3rem 0 0;font-size:.93rem;color:#33312b}
 section{padding-top:20px}
 .sec{margin:0 0 12px;font-size:1.25rem;font-variant:small-caps;letter-spacing:.06em;border-top:3px solid var(--rule);border-bottom:1px solid var(--rule);padding:4px 0}
+.grp{padding-top:14px}
+.grp .sec{font-size:1.08rem;color:var(--accent);border-top:1px solid var(--rule);border-bottom:1px solid var(--soft);margin-bottom:10px}
+.front+.grp .sec{border-top:0}
 .rank{display:grid;grid-template-columns:repeat(3,1fr);gap:0 28px}
 .rank .story{margin:0 0 16px;padding-bottom:14px;border-bottom:1px dotted var(--soft)}
 footer{margin-top:28px;padding-top:8px;border-top:4px double var(--rule);font-size:.74rem;color:var(--muted);text-align:center;letter-spacing:.05em}
@@ -1505,9 +1643,10 @@ def run(redo=False, day=None):
                                  critical=crit, priority=matches_priority(new, priority)))
             if n % 25 == 0:
                 log(f"{n}/{len(todo)}")
+        add_epss(kept)
         result = render(kept, len(items) + ignored, edition, list(sections), len(feeds), started, highlights,
                         None if day else get_comic(health), light_relief(started.date(), joke=get_joke(started.date()), puzzle=get_puzzle(started.date())),
-                        get_word(started.date()))
+                        get_word(started.date()), patch_note(started.date()))
         if result is None:
             db.commit()  # the rejections are worth remembering
             log("nothing new matched your interests: no report written, no edition notification sent")
@@ -1572,6 +1711,101 @@ def run_job(redo=False, day=None):
     return True
 
 
+# ---------- flash alerts ----------
+
+def flash_alerts(items, source, priority):
+    """Push the new items of the flash feed to ntfy. Returns the ones that were delivered."""
+    if len(items) > FLASH_MAX:  # a re-keyed feed or a lost database must not buzz the phone dozens of times
+        lines = [f"- {trunc(i['title'], 90)}" for i in items[:8]] + ([f"...and {len(items) - 8} more"] if len(items) > 8 else [])
+        ok = notify(f"{source}: {len(items)} new alerts", "\n".join(lines), priority=4, tags=["rotating_light"])
+        return list(items) if ok else []
+    sent = []
+    for i in items:  # oldest first, so the newest ends up on top of the phone's list
+        hits = priority_hits(i["title"], priority)
+        log(f"flash alert: {i['title'][:80]}")
+        if notify(f"Flash alert: {trunc(i['title'], 110)}", source + (f"\nPriority: {', '.join(hits[:3])}" if hits else ""),
+                  click=i["link"], priority=5 if hits else 4, tags=["rotating_light"]):
+            sent.append(i)
+    return sent
+
+
+def flash_check():
+    """Poll FLASH_FEED once. Every item not seen before is pushed to ntfy straight away, without waiting for the next
+    edition (urgent when it names one of your '## Priority' keywords). The very first check only records what the feed
+    already holds, so switching this on never floods your phone. An item whose push failed stays unseen and is retried
+    on the next check. Returns the number of alerts sent."""
+    try:
+        priority = load_interests(os.path.join(CONFIG, "interests.md"))[2]
+    except SystemExit:  # no interests.md is a problem for the editions, not a reason to miss an alert
+        priority = []
+    now = datetime.now(timezone.utc).isoformat()
+    insert = "INSERT OR REPLACE INTO flash(key,title,first) VALUES (?,?,?)"
+    with contextlib.closing(open_db()) as db:
+        health = FeedHealth(db)
+        try:
+            parsed = fetch(FLASH_FEED)
+            err = None if parsed.entries else "empty or unparsable"
+        except Exception as e:
+            parsed, err = None, why(e)
+        if err:
+            log(f"flash feed failed: {safe_url(FLASH_FEED)} ({err})")
+            health.seen(FLASH_FEED, err, after=FLASH_FAIL_AFTER)
+            db.commit()
+            health.alert()
+            return 0
+        health.seen(FLASH_FEED)
+        marker = "feed:" + hashlib.sha1(FLASH_FEED.encode()).hexdigest()
+        baseline = db.execute("SELECT 1 FROM flash WHERE key=?", (marker,)).fetchone() is None
+        known = {r[0] for r in db.execute("SELECT key FROM flash")}
+        source = clean(parsed.feed.get("title", ""), 60) or urlparse(FLASH_FEED).hostname
+        new = []
+        for pos, e in enumerate(parsed.entries):
+            link = (e.get("link") or "").strip()
+            title = clean(e.get("title", ""), 200)
+            if urlparse(link).scheme not in ("http", "https") or not title:
+                continue
+            key = hashlib.sha1(link.encode()).hexdigest()
+            if key in known:
+                continue
+            known.add(key)
+            ts = e.get("published_parsed") or e.get("updated_parsed")
+            new.append(dict(key=key, title=title, link=link, when=calendar.timegm(ts) if ts else 0, pos=pos))
+        if baseline:
+            for i in new:
+                db.execute(insert, (i["key"], i["title"], now))
+            db.execute(insert, (marker, "", now))
+            db.commit()
+            health.alert()
+            log(f"flash feed {safe_url(FLASH_FEED)}: {len(new)} existing items recorded, alerting on new ones from now on")
+            return 0
+        new.sort(key=lambda i: (i["when"], -i["pos"]))  # oldest first; the feed lists newest first, which breaks ties
+        sent = flash_alerts(new, source, priority) if new else []
+        if len(sent) < len(new):
+            log(f"flash: {len(new) - len(sent)} alert(s) not delivered, will retry on the next check")
+        for i in sent:
+            db.execute(insert, (i["key"], i["title"], now))
+        db.commit()
+        health.alert()
+        return len(sent)
+
+
+def flash_job():
+    """One flash check under the run lock. Skipped (not queued) while an edition is being built elsewhere."""
+    with run_lock() as got:
+        if not got:
+            log("flash check skipped: a run is in progress")
+            return False
+        flash_check()
+    return True
+
+
+def safe_flash():
+    try:
+        flash_job()
+    except (Exception, SystemExit) as e:
+        log(f"flash check failed: {e}")
+
+
 def next_run(now, times):
     cands = []
     for h, m in times:
@@ -1580,25 +1814,44 @@ def next_run(now, times):
     return min(cands)
 
 
+def next_wake(nxt, flash_at):
+    """What the scheduler does next: (when, flash_due, run_due). flash_at is None when flash alerts are off."""
+    if flash_at is None:
+        return nxt, False, True
+    return min(nxt, flash_at), flash_at <= nxt, nxt <= flash_at
+
+
 def serve(times):
     log("scheduler on, runs at " + ", ".join(f"{h:02d}:{m:02d}" for h, m in times) + f" ({TZ.key})")
+    if FLASH_FEED:
+        log(f"flash alerts on: {safe_url(FLASH_FEED)} every {FLASH_EVERY} min")
+        if not (NTFY_URL and NTFY_TOPIC):
+            log("warning: FLASH_FEED set but NTFY_URL / NTFY_TOPIC empty, flash alerts would go nowhere")
     if NTFY_URL and not (BASE_URL or S3_PUBLIC_URL):
         log("warning: NTFY_URL set but REPORT_BASE_URL and S3_PUBLIC_URL empty, notifications will carry no link")
     if NTFY_TOKEN and NTFY_URL.startswith("http://"):
         log("warning: NTFY_TOKEN is sent in clear text over http, use an https NTFY_URL")
     if RUN_ON_START:
         safe_run()
-    after = None
+    after = announced = None
+    flash_at = datetime.now(TZ) if FLASH_FEED else None  # the first check, right away, records what the feed already holds
     while True:
         now = datetime.now(TZ)
         if after and after > now:  # a wake-up a hair early must not fire the same slot twice
             now = after
         nxt = next_run(now, times)
-        log(f"next run {nxt:%a %d %b %H:%M}")
+        if nxt != announced:
+            log(f"next run {nxt:%a %d %b %H:%M}")
+            announced = nxt
+        wake, flash_due, run_due = next_wake(nxt, flash_at)
         # UTC maths so DST changes cannot skew the sleep
-        time.sleep(max(1, (nxt.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds()))
-        safe_run()
-        after = nxt + timedelta(seconds=1)
+        time.sleep(max(1, (wake.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds()))
+        if flash_due:
+            safe_flash()
+            flash_at = datetime.now(TZ) + timedelta(minutes=FLASH_EVERY)
+        if run_due:
+            safe_run()
+            after = nxt + timedelta(seconds=1)
 
 
 def safe_run():
@@ -1621,7 +1874,11 @@ def main():
     ap.add_argument("--date", metavar="YYYY-MM-DD",
                     help="build a report for a past day from what the feeds still hold; saved as "
                          "brief-<date>-backfill.html, does not mark anything as seen, no upload or notification")
+    ap.add_argument("--flash", action="store_true",
+                    help="check FLASH_FEED once and exit (the first ever check only records what the feed holds)")
     args = ap.parse_args()
+    if args.flash and not FLASH_FEED:
+        ap.error("FLASH_FEED is not set")
     day = None
     if args.date:
         try:
@@ -1636,7 +1893,9 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     try:
-        if SCHEDULE and not (args.now or args.redo or day):
+        if args.flash:
+            sys.exit(0 if flash_job() else 1)
+        elif SCHEDULE and not (args.now or args.redo or day):
             serve(parse_schedule(SCHEDULE))
         elif not run_job(args.redo, day):
             sys.exit(1)

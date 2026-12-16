@@ -4,7 +4,7 @@
 
 RSS feeds in, a newspaper-style HTML page out, a link to it on your phone via ntfy. A small local model (Ollama) decides what is worth your time. Nothing leaves your network except the feed fetches and your own ntfy post.
 
-![A sample edition: masthead, a watchlist banner, two lead stories with the other outlets that covered them, ranked stories in columns and tips of the day](docs/screenshot.png)
+![A sample edition: masthead, a Patch Tuesday banner, a watchlist banner, two lead stories with EPSS chips and the other outlets that covered them, the rest grouped under a heading per section, tips of the day and the Entertainment section](docs/screenshot.png)
 
 <sub>A sample edition built from made-up stories by `docs/sample_report.py`, using the real report renderer. Each run writes one self-contained HTML file like this.</sub>
 
@@ -47,9 +47,14 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `NTFY_URL` / `NTFY_TOPIC` / `NTFY_TOKEN` | empty | ntfy server, topic, optional bearer token. Empty URL disables notifications |
 | `FEED_ALERTS` | `1` | ntfy message when a feed starts failing and when it is back. `0` = off. See "Feed problems" |
 | `FEED_ALERT_AFTER` | `1` | Runs in a row a feed must fail before the first alert. Raise to `2` to ignore one-off blips |
+| `FLASH_FEED` | empty | One feed checked between editions: every new item in it is pushed to ntfy at once. See "Flash alerts" |
+| `FLASH_EVERY` | `60` | Minutes between flash checks (10 or more) |
+| `EPSS` | `1` | Exploit-likelihood chip beside each CVE, from FIRST's public EPSS service. `0` = off. See "EPSS chips" |
+| `PATCH_TUESDAY` | `1` | A banner around Microsoft's monthly security release. `0` = off |
 | `MODEL` | `qwen2.5:3b` | Any Ollama model that supports structured output |
 | `WINDOW_HOURS` | `24` | Ignore items older than this. Raise it (48) if you might miss a run |
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
+| `GROUP_SECTIONS` | `1` | After the two lead stories, one block per section (in the order of `interests.md`) instead of one ranked grid. `0` = the flat grid |
 | `SECTION_SHARE` | empty | Percent of `MAX_STORIES` per section, e.g. `Security News:40,Vulnerabilities:30,Tech News:20`. See below |
 | `PRIORITY_BOOST` | `2` | Rank bonus for stories that mention a keyword from `## Priority` in `interests.md` |
 | `LIGHT_RELIEF` | `1` | A joke and a brainteaser at the bottom. `0` = off. See "Comic, joke and brainteaser" |
@@ -91,6 +96,27 @@ A feed that cannot be read (HTTP error, timeout, too large, or a page that is no
 - `FEED_ALERTS=0` turns the messages off. They need `NTFY_URL` and `NTFY_TOPIC`, like every notification.
 - If every feed fails (for example the network is down) the run itself fails and you get the "run failed" message instead.
 
+## Flash alerts
+
+The editions run at fixed times, so something nasty published at 09:00 waits for the evening paper. `FLASH_FEED` names ONE feed to watch in between:
+
+```
+FLASH_FEED=https://www.ncsc.gov.ie/news/alerts.rss
+```
+
+The scheduler checks it every `FLASH_EVERY` minutes (default 60). Each item it has not seen before is pushed to ntfy straight away, with a tap-through link to the item. It costs one small download per check and no model run.
+
+- It is urgent (ntfy priority 5) when the headline names a `## Priority` keyword from `interests.md` (FortiGate, NetScaler...), the message says which, and it is high (4) otherwise.
+- The first check only records what the feed already holds, so switching it on never floods your phone. Everything after that is an alert.
+- A push that fails (ntfy down) is not lost: that item is retried on the next check.
+- If more than five new items turn up at once (a feed that was re-keyed, a lost database), you get one summary message instead of a burst.
+- The feed also appears in your normal `feeds.txt` if you list it there, so the same advisory shows up in the next edition as a story. The flash alert is the heads-up, the edition is the write-up.
+- If the feed stops loading for about six hours you get a "feed failing" message, and another when it is back (see "Feed problems"). `FEED_ALERTS=0` silences those.
+- Checks and editions never overlap: a check waits for a running edition to finish, and is skipped (then made at the next interval) while a manual `--now` run holds the lock.
+- `docker exec daily-brief python /app/digest.py --flash` runs one check now and exits.
+
+It needs `NTFY_URL` and `NTFY_TOPIC`; without them the alerts have nowhere to go (the log says so at start-up).
+
 ## Resource limits
 
 Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no swap), runs at low CPU priority, handles one request at a time, and unloads the model 1 minute after a run. The digest container is capped at 0.5 CPU and 512 MB. Keep `NUM_THREAD` equal to `OLLAMA_CPUS`. Fewer cores means a slower run, not a failed one. For a smaller footprint, set `MODEL=qwen2.5:1.5b`.
@@ -123,6 +149,7 @@ Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no s
 - A failed model call is not saved, so that item is retried next edition. Rows older than 30 days are pruned.
 - Only one run happens at a time. A manual `--now` while a scheduled run is going exits with "another run is already in progress".
 - Feeds are downloaded in parallel (8 at a time), so a few slow servers no longer hold up the whole run.
+- The report page itself makes no requests. Building it does: your feeds, the optional comic, joke, puzzle and word pages, the EPSS service (CVE numbers only) and, if you set it, your S3 bucket.
 
 ## Security notes
 
@@ -141,6 +168,10 @@ Ollama is capped at `OLLAMA_CPUS` (default 2) and `OLLAMA_MEM` (default 4g, no s
 
 A story only becomes a tip when the model calls it a tip (a practical tip, a new feature explained, or configuration or hardening advice you can apply today, not news or a hobby project) **and** its headline or summary reads like one (how to, harden, configure, enable, best practice, now available...). The best `MAX_TIPS` (default 2) go in a "Tips of the day" section at the bottom. If nothing qualifies there is no tips section, rather than filling it with news. Tip-heavy feeds such as vendor admin blogs and the SANS ISC diary give it more to choose from.
 
+## Grouping by section
+
+After the two lead stories the report has one block per section, headed with the section's name and in the order the sections appear in `interests.md` (put the one you care about most first). Inside a block the best-ranked story comes first. A section with nothing in it gets no block, and the section name is not repeated above each headline. The two leads, the tips and the Entertainment section are not affected. `GROUP_SECTIONS=0` goes back to a single ranked grid where every story names its section.
+
 ## Balancing sections
 
 Ranking is by score across all sections, so a busy section such as security can fill the whole edition. `SECTION_SHARE` gives each section a percentage of the `MAX_STORIES` slots. With 30 stories, `Security News:40,Vulnerabilities:30,Tech News:20` means 12, 9 and 6 slots, and the remaining 3 go to the best of every other section. A section that cannot fill its slots hands them to the best stories left over, so you never get an empty slot. Names are the `## Headings` in your `interests.md` (case does not matter).
@@ -152,6 +183,16 @@ When a story reports an RCE-type flaw (remote code execution, command injection,
 ## Priority keywords
 
 Put product names, malware families and the like under `## Priority` in `interests.md`, one per bullet. A story that mentions one as a whole word or phrase gets `PRIORITY_BOOST` (default +2) added to its rank, so your edge devices (FortiGate, Palo Alto, Cisco ASA, NetScaler...) float up without being forced past everything else.
+
+## EPSS chips
+
+Stories that mention a CVE number get a small chip per CVE (three at most, the most likely first), for example `CVE-2026-0342 · EPSS 2%`. EPSS is the [FIRST](https://www.first.org/epss/) estimate of the chance that a vulnerability is exploited in the next 30 days: a quick way to tell the bugs attackers are using from the ones that only exist on paper. Red is 50% or more, outlined is 10% or more, grey is lower. Hover a chip for the percentile; click it for the NVD entry.
+
+The scores come from `https://api.first.org/data/v1/epss`, a public service with no key. Each edition sends it only the CVE numbers it found (up to 150, fifty per request), which tells FIRST which CVEs you read about. If that is more than you want to share, or the service is down, the chips are simply left out and the report is otherwise unchanged. `EPSS=0` turns them off; `EPSS_URL` points at a different server. A CVE FIRST does not know yet (very new, or not assigned) gets no chip.
+
+## Patch Tuesday
+
+On the second Tuesday of the month Microsoft publishes its security updates, and Adobe, SAP, Fortinet, Ivanti and others publish theirs the same day. From three days before to two days after, the report opens with a one-line banner (a countdown, "today", then a reminder that exploits for freshly fixed bugs often follow within days) and a link to Microsoft's Update Guide. It only needs the calendar. `PATCH_TUESDAY=0` removes it.
 
 ## Entertainment: comic, joke, brainteaser, word of the day
 
