@@ -81,12 +81,6 @@ HIGHLIGHTS = [
 # Invented sample content (no third-party text in the README screenshot)
 JOKE = dict(setup="The new sysadmin asked why the server room had no windows.\nHis manager explained they were removed years ago.",
             punch="\"Too many unpatched Windows.\"", link=EX + "joke", source="jokes.example")
-PUZZLE = dict(title="The Pencil", question="I am taken from a mine and shut inside a wooden case, from which I am never released, "
-                                           "and yet I am used by almost everybody. What am I?",
-              options=["A pencil lead", "A diamond", "A coal scuttle", "A candle"], answer="A pencil lead",
-              solution=["Graphite is mined, then sealed in a wooden casing and used by writers and drawers. The wood is cut away as "
-                        "it wears, but the lead stays inside until it is used up."],
-              link=EX + "puzzle", source="puzzles.example")
 WORD = dict(word="exemplar", pron="[ig-zem-plahr]", pos="noun", definition="a typical or ideal example of something",
             example="The report was an exemplar of clear incident writing.",
             explanation="An exemplar is a model worth copying: the example other examples are measured against.",
@@ -104,7 +98,7 @@ if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "sample.html"
     sections = ["Vulnerabilities", "Security News", "Microsoft and Cloud", "Tech News", "Homelab"]
     page, count, lead = digest.render(ROWS, 187, "2026-12-09-0800", sections, 26, NOW.astimezone(digest.TZ), HIGHLIGHTS, comic(),
-                                 digest.light_relief(NOW.date(), joke=JOKE, puzzle=PUZZLE), WORD, digest.patch_note(NOW.date()))
+                                 digest.light_relief(NOW.date() + timedelta(days=1), joke=JOKE), WORD, digest.patch_note(NOW.date()))
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"wrote {out}: {count} stories, lead: {lead}")

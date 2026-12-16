@@ -58,9 +58,9 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `CVE_SPLIT` | empty | `Vulnerabilities|Security News`: a hard rule that only stories mentioning a CVE number are in the first section and the rest of the security stories are in the second. See "Grouping by section" |
 | `SECTION_SHARE` | empty | Percent of `MAX_STORIES` per section, e.g. `Security News:40,Vulnerabilities:30,Tech News:20`. See below |
 | `PRIORITY_BOOST` | `2` | Rank bonus for stories that mention a keyword from `## Priority` in `interests.md` |
-| `LIGHT_RELIEF` | `1` | A joke and a brainteaser at the bottom. `0` = off. See "Comic, joke and brainteaser" |
+| `LIGHT_RELIEF` | `1` | A joke, then a brainteaser or a fact (they alternate by day), at the bottom. `0` = off. See "Entertainment" |
 | `JOKE_URL` | empty | Scrape the joke from this page instead of using the built-in list. `YYYY-MM-DD` in it stands for the date, e.g. `https://jokesoftheday.com/joke-of-the-day/YYYY-MM-DD` |
-| `PUZZLE_URL` | empty | Scrape the brainteaser from this page, e.g. `https://dailybrainchallenge.org/daily-puzzle` |
+| `PUZZLE_URL` | empty | Optional: scrape the brainteaser from this page instead of the bundled list (it replaces the brainteaser on brainteaser days only), e.g. `https://dailybrainchallenge.org/daily-puzzle` |
 | `WORD_URL` | empty | Add a word of the day from this page, e.g. `https://www.dictionary.com/word-of-the-day` |
 | `COMIC_FEED` | empty | Feed whose newest picture entry is embedded at the bottom, e.g. `https://xkcd.com/atom.xml` |
 | `MIN_SCORE` | `2` | Model score 1-5, items below are hidden |
@@ -199,9 +199,9 @@ On the second Tuesday of the month Microsoft publishes its security updates, and
 
 ## Entertainment: comic, joke, brainteaser, word of the day
 
-The report ends with an "Entertainment" section: the comic, a joke and a brainteaser side by side, then the word of the day. The brainteaser's answer and the word's explanation fold away behind a plain HTML `<details>` (no script). Set `LIGHT_RELIEF=0` to leave the joke, brainteaser and word out.
+The report ends with an "Entertainment" section: the comic, a joke beside a brainteaser or a fact, then the word of the day. The brainteaser's answer and the word's explanation fold away behind a plain HTML `<details>` (no script). Set `LIGHT_RELIEF=0` to leave the joke, brainteaser and word out.
 
-By default one joke and one brainteaser are picked per calendar day from a built-in list (30 jokes, 31 brainteasers, mostly IT flavoured), stepping through in order, so the morning and evening editions agree and nothing repeats until the list is used up. To use your own, add `jokes.txt` (`setup | punchline`) and/or `brainteasers.txt` (`question | answer`) to the config folder, one per line, `#` for comments. A file with at least one valid line replaces the built-in list.
+By default the joke comes from a built-in list of 30, one per calendar day. The slot beside it alternates: a brainteaser on one day (the answer folds away), "Did you know?" with a fact on the next. Both lists are bundled in `content/` (about 190 brainteasers and 195 facts, in a shuffled order), and each steps through in order, so the morning and evening editions agree and neither repeats for about a year and more (`content/brainteasers.txt`, `content/facts.txt`). To use your own, add `jokes.txt` (`setup | punchline`), `brainteasers.txt` (`question | answer`) and/or `facts.txt` (one per line) to the config folder, `#` for comments. A file with at least one valid line replaces the bundled list. The bundled answers were checked in code where they can be (the arithmetic, ciphers and anagrams), and the facts are common, well documented ones. Open an issue if you spot a wrong one.
 
 Three settings scrape live content instead. Each takes a few requests per run with an identifiable user agent, credits its source with a link, and falls back quietly (the built-in joke or brainteaser, or no word at all) whenever the site is down, changed, or has nothing for the day. Check a site's terms before pointing the tool at it, and remember the joke and puzzle text is theirs: if you publish the report (for example to a public S3 bucket) you are republishing it.
 

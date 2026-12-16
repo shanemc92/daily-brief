@@ -1,0 +1,199 @@
+# Facts, one per line. On the days without a brainteaser (every second day) the report shows one, stepping through the list in order.
+# Put a facts.txt in your config folder to use your own list instead.
+123456 has topped lists of the most commonly used passwords year after year.
+The unicorn is Scotland's national animal.
+Sound cannot travel through a vacuum, which is why space is silent.
+Honey almost never spoils: it is low in water and acidic, and sealed jars thousands of years old have been found in ancient Egyptian tombs.
+The word robot comes from the Czech robota, meaning forced labour, and was introduced by Karel Capek's 1920 play R.U.R.
+Absolute zero, the lowest temperature possible, is minus 273.15 degrees Celsius.
+Owls cannot move their eyes in their sockets, so they turn their heads, up to about 270 degrees.
+Linus Torvalds wrote the first version of Git in April 2005 in a matter of weeks.
+Wikipedia launched in January 2001.
+The Shannon, at about 360 kilometres, is the longest river in Ireland and in the British Isles.
+Tim Berners-Lee proposed the World Wide Web in 1989 while working at CERN.
+Measured from its base on the sea floor, Mauna Kea in Hawaii is taller than Mount Everest, at more than 10,000 metres.
+A shrimp's heart is in its head.
+Sea otters often hold hands while they sleep so that they do not drift apart.
+The first text message, sent in December 1992, said Merry Christmas.
+Any two humans share about 99.9% of their DNA.
+Uranus is tipped on its side, with its axis tilted about 98 degrees from the vertical.
+Hyperion, a coast redwood in California, is the tallest known living tree at about 116 metres.
+Dolphins sleep with half of their brain at a time, so that one eye stays open.
+The dot over a lower-case i or j is called a tittle.
+The snap of a pistol shrimp's claw creates a bubble that reaches thousands of degrees Celsius for an instant.
+The Raspberry Pi went on sale in February 2012.
+Potatoes were first domesticated in the Andes around 8,000 years ago.
+The Hundred Years' War between England and France lasted 116 years, from 1337 to 1453.
+Valentia Island in County Kerry was the Irish end of the first transatlantic telegraph cable, laid in 1858.
+AES, the encryption standard used almost everywhere today, was chosen in a public competition won by the Rijndael design in 2000.
+The Moon is drifting away from the Earth at about 3.8 centimetres a year.
+Ethernet was invented at Xerox PARC in 1973 by Robert Metcalfe and colleagues.
+No element has a chemical symbol using the letter J or the letter Q.
+Dublin gets its name from the Irish Dubh Linn, meaning black pool.
+In Italian the @ sign is called chiocciola, which means snail.
+Unix time counts seconds from 1 January 1970, and 32-bit counters will overflow on 19 January 2038.
+The first Olympic Games of the ancient world are traditionally dated to 776 BC.
+Venus is hotter than Mercury, about 465 degrees Celsius at the surface, because its thick carbon dioxide atmosphere traps heat.
+The Terracotta Army buried with China's first emperor is estimated to contain about 8,000 soldiers, each with a different face.
+Cleopatra lived closer in time to the Moon landing than to the building of the Great Pyramid.
+Ketchup began as a Chinese fermented fish sauce, ke-tsiap, before tomatoes were added centuries later.
+Cats cannot taste sweetness, because they lack a working gene for the sweet taste receptor.
+Diamond and graphite are both pure carbon: only the arrangement of the atoms differs.
+Hummingbirds can hover and fly backwards, which almost no other birds can do.
+Public-key cryptography was published in 1976 by Whitfield Diffie and Martin Hellman, but British GCHQ staff had secretly invented it a few years earlier.
+The sandwich is named after John Montagu, the 4th Earl of Sandwich.
+Koala fingerprints are remarkably similar to human ones, even under a microscope.
+The Book of Kells, made around the year 800, is kept at Trinity College Dublin.
+Lego bricks made today still click together with bricks made in 1958.
+CAPTCHA stands for Completely Automated Public Turing test to tell Computers and Humans Apart.
+There are more trees on Earth than stars in the Milky Way, by recent estimates.
+Bolivia has two capital cities: La Paz is the seat of government and Sucre the constitutional capital.
+A zero-day vulnerability is called that because the defenders have had zero days to fix it.
+Lightning strikes somewhere on Earth about 100 times every second.
+A teaspoon of neutron-star material would weigh billions of tonnes.
+HTTP status code 418, I'm a teapot, comes from an April Fools' Day RFC published in 1998.
+The Cliffs of Moher in County Clare rise to about 214 metres at their highest point.
+The Eiffel Tower was meant to stand for only 20 years: it was built for the 1889 World's Fair and saved by its usefulness as a radio mast.
+The first mobile phone call was made by Martin Cooper of Motorola in 1973.
+Vatican City is the smallest country in the world, at about 0.44 square kilometres.
+In the time of the dinosaurs a day lasted about 23.5 hours, because the Earth was spinning faster.
+A polar bear's fur is transparent and its skin underneath is black.
+A bolt of lightning is about five times hotter than the surface of the Sun.
+Kerckhoffs's principle, from 1883, says a cryptosystem should stay secure even if everything except the key is public.
+A group of flamingos is called a flamboyance.
+Marie Curie is the only person to have won Nobel Prizes in two different sciences, physics and chemistry.
+The Python programming language is named after Monty Python, not the snake.
+Docker was first shown to the public in March 2013.
+Ada Lovelace published the first algorithm intended for a machine, for Babbage's Analytical Engine, in 1843.
+Wombats produce cube-shaped droppings.
+Crows can recognise individual human faces and remember who treated them badly.
+Axolotls can regrow lost limbs and even parts of their heart and brain.
+The loudest natural sound in recorded history was probably the 1883 eruption of Krakatoa, which was heard almost 5,000 kilometres away.
+Emoji were created in Japan, with the first set designed by Shigetaka Kurita in 1999.
+There are more possible chess games than atoms in the observable universe, by most estimates.
+A cheetah can accelerate from standstill to 100 kilometres an hour in about three seconds.
+Cows have best friends and show signs of stress when they are separated.
+Newgrange, the passage tomb in County Meath, is older than both Stonehenge and the Egyptian pyramids.
+Butterflies taste with their feet.
+Red blood cells live for about 120 days.
+A peregrine falcon can dive at more than 300 kilometres an hour.
+Edward Jenner developed the first vaccine, against smallpox, in 1796, and smallpox was declared eradicated in 1980.
+Pineapples take around two years to grow.
+The world's first webcam pointed at a coffee pot in a Cambridge University computer lab, so researchers could see whether it was full.
+Cashew nuts grow outside the fruit they belong to, on the end of the cashew apple.
+The Caesar cipher is named after Julius Caesar, who used a shift of three to protect his messages.
+More than a million Earths could fit inside the Sun.
+Wi-Fi does not stand for anything: the name was invented by a branding agency.
+You are slightly taller in the morning than at night, because the discs in your spine compress during the day.
+Moore's law, from 1965, observed that the number of transistors on a chip doubles roughly every two years.
+The Pacific Ocean covers more area than all of the Earth's land put together.
+A year on Mercury lasts just 88 Earth days.
+Work at Bletchley Park during the Second World War is estimated to have shortened the war by about two years.
+Bananas are slightly radioactive because they contain potassium-40.
+Linus Torvalds announced the project that became Linux in August 1991, calling it just a hobby.
+A rainbow is really a full circle: from the ground you usually only see the arc above the horizon.
+Halloween grew out of the ancient Irish festival of Samhain.
+A modern smartphone has many thousands of times the computing power of the Apollo Guidance Computer.
+Let's Encrypt began issuing free certificates to the public in late 2015.
+Venus spins backwards compared with most planets, so the Sun rises in the west there.
+A sloth can hold its breath for up to 40 minutes.
+Elephants are among the very few mammals that cannot jump.
+The Morris worm of 1988 was one of the first major internet worms and is estimated to have hit around a tenth of the computers then online.
+The International Space Station circles the Earth about every 90 minutes, so its crew sees roughly 16 sunrises a day.
+The Great Pyramid of Giza was the tallest human-made structure on Earth for roughly 3,800 years.
+Olympus Mons on Mars is the tallest known volcano in the solar system: about 22 km high, roughly two and a half times the height of Everest.
+The world's oldest surviving photograph, taken by Nicephore Niepce in the 1820s, needed an exposure of hours.
+The oldest known individual trees are bristlecone pines, with the oldest more than 4,800 years old.
+Tennis for Two, built at Brookhaven National Laboratory in 1958, is one of the first video games.
+The Rubik's Cube has about 43 quintillion possible positions.
+The Sahara was green, with lakes and grassland, until about 5,000 to 6,000 years ago.
+Log4Shell, a flaw in the Java logging library Log4j disclosed in December 2021, put an enormous number of servers at risk.
+In 2017 Google and CWI produced the first practical SHA-1 collision, which they called SHAttered.
+The WannaCry ransomware attack of May 2017 disrupted hospitals across England's NHS.
+The ARPANET switched to TCP/IP on 1 January 1983, the date often called the birthday of the internet.
+Fingerprints form before birth and are different even in identical twins.
+A single gram of gold can be beaten into a sheet of about one square metre.
+The human brain uses about a fifth of the body's energy while weighing only about 2% of its mass.
+Hydrogen makes up about three quarters of all the ordinary matter in the universe.
+Sharks are older than trees: they appeared roughly 450 million years ago, trees about 350 million.
+The pound sterling is the oldest currency still in use, with a history of more than 1,200 years.
+A mantis shrimp can strike at around 80 kilometres an hour, so fast that the water in front of its claw briefly turns to vapour bubbles.
+The Dead Sea shore is the lowest dry land on Earth, about 430 metres below sea level.
+Sound travels more than four times faster through water than through air.
+Vikings founded a settlement at Dublin in about 841.
+Botanically, bananas are berries but strawberries are not.
+Antarctica is a desert: it is the driest continent on Earth.
+Brain, from 1986, is generally counted as the first virus for IBM PCs, written by two brothers in Lahore.
+Monopoly grew out of The Landlord's Game of 1904, which was designed to show the harm done by land monopolies.
+The Great Wall of China cannot be seen with the naked eye from space.
+The ILOVEYOU worm of 2000 spread by email and is estimated to have caused billions of dollars of damage.
+Helium was discovered in the Sun, from its light, in 1868, 27 years before anyone found it on Earth.
+Istanbul is built on two continents, Europe and Asia.
+In 1759 Arthur Guinness signed a 9,000-year lease on the St James's Gate brewery in Dublin.
+Babies are born with around 300 bones, but adults have only 206 because many fuse together.
+Douglas Engelbart's first mouse prototype, from 1964, had a wooden case.
+Octopuses have three hearts and blue blood.
+Tardigrades, or water bears, have survived exposure to the vacuum of space.
+Spam as a word for junk mail comes from a Monty Python sketch in which the meat is on every menu.
+The first email was sent by Ray Tomlinson in 1971, and he chose the @ sign to separate the user from the machine.
+The speed of light is exactly 299,792,458 metres per second, because the metre is defined from it.
+The Aztecs and the Maya used cacao beans as a form of money.
+The word quarantine comes from the Italian quaranta giorni, forty days.
+Your body contains roughly as many bacterial cells as human cells, according to current estimates.
+The smallest bone in the human body, the stapes in the ear, is about three millimetres long.
+The Rosetta Stone let Jean-Francois Champollion decipher Egyptian hieroglyphs in 1822.
+Roman numerals have no symbol for zero.
+In 1947 operators of the Harvard Mark II found a moth stuck in a relay and taped it into the log as the first actual computer bug.
+Dreamt is the only common English word that ends in mt.
+The Sun contains about 99.8% of all the mass in the solar system.
+In 1907 Marconi opened the first commercial transatlantic wireless service, between Clifden in County Galway and Nova Scotia.
+Oxford University was teaching before the Aztec Empire existed: lessons were under way by 1096 and Tenochtitlan was founded in 1325.
+The shortest war in history, the Anglo-Zanzibar War of 1896, lasted somewhere between 38 and 45 minutes.
+Saffron is the most expensive spice by weight: it takes roughly 150 flowers to make one gram.
+The Apollo Guidance Computer that helped land astronauts on the Moon had about 4 kilobytes of working memory.
+Samuel Morse's first long-distance telegraph message, in 1844, was What hath God wrought.
+The first .com domain name, symbolics.com, was registered on 15 March 1985.
+Russia spans 11 time zones.
+Heartbleed, a flaw in OpenSSL disclosed in 2014, was one of the first security bugs to get its own logo and website.
+Tetris was created in 1984 by Alexey Pajitnov in the Soviet Union.
+Lake Baikal in Siberia holds about a fifth of the world's unfrozen fresh surface water.
+Water can boil and freeze at the same time: at the triple point, 0.01 degrees Celsius and very low pressure, ice, water and vapour coexist.
+Honeybees can recognise human faces.
+There are more ways to order a deck of 52 playing cards than there are atoms on the Earth.
+The heart of a blue whale weighs around 180 kilograms.
+The digits of pi have been calculated to more than 100 trillion places.
+A fluffy cumulus cloud can weigh around 500 tonnes.
+Tea is the most widely drunk beverage in the world after water.
+Old window glass is thicker at the bottom because of how it was made, not because glass slowly flows.
+The lining of your stomach replaces itself every few days.
+The workers who built the Egyptian pyramids were paid labourers, not slaves, according to the evidence from their settlements and tombs.
+A giraffe has the same number of neck bones as a human: seven.
+Bluetooth is named after Harald Bluetooth, a 10th century Danish king who united the tribes of Denmark.
+Brahmagupta wrote down rules for arithmetic with zero in the year 628.
+The Wright brothers' first powered flight, in 1903, lasted just 12 seconds.
+Magna Carta was sealed by King John at Runnymede in 1215.
+Saturn is less dense than water, so a bathtub big enough to hold it would see it float.
+Some bamboo can grow nearly a metre in a single day.
+The DNS root is served under thirteen names, A to M, but each is run on many machines spread around the world.
+The Great Red Spot on Jupiter is a storm that astronomers have watched for well over a century.
+The first hard drive to store a gigabyte, the IBM 3380 of 1980, weighed around 250 kilograms.
+Tor grew out of onion routing research at the US Naval Research Laboratory in the 1990s.
+The first message sent over the ARPANET, in 1969, was meant to be LOGIN, but the system crashed after the letters LO.
+Google took its name from googol, the number 1 followed by 100 zeros.
+A day on Venus is longer than its year: it takes about 243 Earth days to spin once but only about 225 to orbit the Sun.
+The first website went live at CERN in 1991, and CERN made the web free for anyone to use without royalties.
+Africa is the only continent that lies in all four hemispheres.
+The ping command is named after the sound of sonar.
+Stuxnet, discovered in 2010, is widely believed to have damaged Iranian uranium centrifuges.
+Alexander Fleming noticed penicillin in 1928 when mould contaminated one of his dishes of bacteria.
+Coffee beans are the seeds of a fruit called the coffee cherry.
+Sunlight takes about eight minutes and twenty seconds to reach the Earth.
+The one-time pad is the only cipher proven to be unbreakable, as long as its key is truly random, as long as the message and never reused.
+Peanuts are not nuts: they are legumes, like peas and beans.
+The harp is the only musical instrument that is the national emblem of a country: Ireland.
+Iceland has no native mosquitoes.
+Greenland is the largest island in the world.
+Voyager 1, launched in 1977, is the most distant human-made object and is now more than 24 billion kilometres from Earth.
+Grace Hopper used to hand out pieces of wire about 30 centimetres long to show how far light travels in a nanosecond.
+Early cultivated carrots were purple or yellow: orange ones only became common in Europe in the 1600s.
+Australia is wider than the Moon: about 4,000 kilometres across against the Moon's 3,474.

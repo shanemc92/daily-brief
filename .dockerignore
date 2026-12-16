@@ -1,3 +1,5 @@
 *
 !digest.py
 !requirements.txt
+!content/
+!content/*.txt

@@ -1,0 +1,193 @@
+# Brainteasers, one per line: question | answer. The report shows one every second day, stepping through the list in order,
+# so nothing repeats until the list is used up. Put a brainteasers.txt in your config folder to use your own list instead.
+What is the binary number 1010 in decimal? | 10.
+A solid cube painted red is cut into 27 equal small cubes. How many have exactly two red faces? | 12, one in the middle of each edge of the big cube.
+Why can a man who lives in Ireland not be buried in Canada? | Because he is still alive.
+What is black when you buy it, red when you use it, and grey when you throw it away? | Charcoal.
+How many bits do you need to store every number from 0 to 1000? | 10. Nine bits only reach 511, and ten bits reach 1023.
+Two guards stand at two doors, one to freedom and one to doom. One guard always lies and one always tells the truth. You may ask one question to one guard. What do you ask? | "Which door would the other guard say is safe?" Then take the other door, because the answer is always the wrong one.
+Two fathers and two sons go fishing and each catches one fish, yet only three fish are caught. How? | There are only three people: a grandfather, his son and his grandson.
+Which two words can you make from the letters of DORMITORY? | DIRTY ROOM.
+Two opposite corners are cut off a chessboard. Can 31 dominoes, each covering two squares, cover the rest? | No. Opposite corners are the same colour, so 32 squares of one colour and 30 of the other remain, and every domino covers one of each.
+What comes next: 0, 1, 1, 2, 4, 7, 13, 24, ? | 44. Each number is the sum of the previous three.
+What can you catch but not throw? | A cold.
+Which is further away, a place at the equator or one at the North Pole, from the centre of the Earth? | The equator: the Earth bulges there, so it is about 21 km farther from the centre.
+A one-storey house is painted entirely yellow. What colour are the stairs? | There are no stairs: it is a one-storey house.
+What comes down but never goes up? | Rain.
+The more of me there is, the less you see. What am I? | Darkness.
+A bat and a ball cost £1.10 together. The bat costs £1 more than the ball. How much is the ball? | 5p. (Not 10p: then the bat would be £1.10 and the pair £1.20.)
+How many people must be in a room before it is more likely than not that two share a birthday? | 23. With 23 people the chance is just over 50%.
+Two numbers add up to 20 and multiply to 96. What are they? | 8 and 12.
+You have three apples and take away two. How many do you have? | Two: the ones you took.
+What comes next in binary counting: 0, 1, 10, 11, 100, ? | 101.
+What has a head and a tail but no body? | A coin.
+Decode this Caesar cipher, shifted by 3: KHOOR. | HELLO.
+How many bits are in a SHA-256 hash, and how many hexadecimal characters is that? | 256 bits, which is 64 hexadecimal characters.
+Think of a number. Double it, add 10, halve the result, then subtract your original number. What do you get? | 5, whatever number you started with.
+Looking at a portrait, a man says: "Brothers and sisters I have none, but that man's father is my father's son." Who is in the portrait? | His son.
+What belongs to you but is used more by others? | Your name.
+How many usable host addresses does a /24 network have? | 254. Two of the 256 addresses are the network and broadcast addresses.
+A patch of lily pads doubles in size every day and covers the whole lake on day 48. On which day was half the lake covered? | Day 47.
+What comes next: 1, 1, 2, 3, 5, 8, 13, ? | 21. Each number is the sum of the two before it.
+What is the smallest number that every whole number from 1 to 10 divides into exactly? | 2520.
+A father is four times as old as his son. In 20 years he will be twice as old. How old is the son now? | 10. The father is 40; in 20 years they will be 60 and 30.
+What can be cracked, made, told and played? | A joke.
+A boy at a fair is told: "If I write your exact weight on this piece of paper you give me £50, but if I cannot, I give you £50." There is no scale. Who wins? | The man. He writes "Your exact weight" on the paper.
+You overtake the person in second place in a race. What position are you in now? | Second.
+Without using the names of any days, name three consecutive days. | Yesterday, today and tomorrow.
+A system has 99.99% uptime, "four nines". Roughly how much downtime is that in a year? | About 52.6 minutes: 0.01% of 525,600 minutes.
+A clock takes 5 seconds to strike six. How long does it take to strike twelve? | 11 seconds. Six strikes have 5 gaps of one second, twelve strikes have 11.
+I run but never walk, and I have a mouth but never talk. What am I? | A river.
+What word becomes shorter when you add two letters to it? | "Short" (it becomes "shorter").
+How many possible port numbers are there? | 65,536, from 0 to 65535: 2 to the power of 16.
+How many bits are in an IPv6 address? | 128.
+How many times is the digit 9 written when you write every number from 1 to 100? | 20: ten in the units place (9, 19, ... 99) and ten in the tens place (90 to 99).
+A family has two children and at least one is a boy. What is the chance both are boys? | One in three: the equally likely families are boy-boy, boy-girl and girl-boy.
+I have cities but no houses, mountains but no trees, water but no fish. What am I? | A map.
+A lorry driver goes the wrong way down a one-way street, passes several police officers and is not stopped. Why? | He was walking.
+A programmer's partner says: "Buy a loaf of bread, and if they have eggs, buy a dozen." He comes home with 12 loaves. Why? | They had eggs, and he read the rule as "buy a dozen loaves".
+What can you hold in your right hand but never in your left? | Your left hand.
+How many different passwords are there of 8 lowercase letters? | 26 to the power of 8, which is 208,827,064,576.
+How many squares of all sizes are on a chessboard? | 204, which is 1 plus 4 plus 9 and so on up to 64.
+How can you drop a raw egg onto a concrete floor without cracking it? | Concrete is very hard to crack. The egg will be fine; the floor won't.
+If you are running a race and pass the last person, what position are you in? | You cannot pass the last person: you would have to be behind them.
+What has teeth but cannot bite? | A comb.
+How many different values can a six-digit one-time code have? | 1,000,000, from 000000 to 999999.
+What is at the end of every rainbow? | The letter W.
+Three switches outside a closed room control one bulb inside. You may flip the switches as you like, but you can enter the room only once. How do you find the right switch? | Turn switch 1 on for a few minutes, then off. Turn switch 2 on and go in. Lit bulb: switch 2. Unlit but warm: switch 1. Unlit and cold: switch 3.
+How many bits are in three bytes? | 24.
+What is lighter than a feather, yet the strongest person cannot hold it for more than a few minutes? | Breath.
+A man builds a house with all four walls facing south. A bear walks by. What colour is the bear? | White: the house is at the North Pole.
+What is 0.1 + 0.2 in most programming languages? | 0.30000000000000004. Binary floating point cannot store 0.1 or 0.2 exactly.
+I speak without a mouth and hear without ears. I have no body, but I come alive with the wind. What am I? | An echo.
+Two girls are born to the same mother on the same day at the same time but are not twins. How? | They are two of a set of triplets, or more.
+What is 1 + 2 + 3 + ... + 100? | 5050. Pair 1 with 100, 2 with 99 and so on: 50 pairs of 101.
+What comes next: 1, 2, 4, 7, 11, 16, ? | 22. The gaps grow by one each time.
+Thirteen people are in a room. Must at least two of them share a birth month? | Yes: there are only 12 months.
+What has 13 hearts but no other organs? | A deck of cards.
+What comes next: J, F, M, A, M, J, J, ? | A, for August: the initials of the months.
+How many usable host addresses does a /30 network have? | 2.
+What comes next: O, T, T, F, F, S, S, E, ? | N, for nine: the initials of one, two, three and so on.
+Name a nine-letter English word that has just one vowel. | "Strengths".
+A man lives on the 10th floor. Each day he takes the lift to the ground floor. Coming home he rides to the 7th floor and walks the rest, except on rainy days when he goes all the way up. Why? | He is too short to reach the button for the 10th floor, but on rainy days he has an umbrella to press it with.
+What word has 26 letters but only three syllables? | Alphabet.
+What is a greenhouse made of, if a red house is made of red bricks? | Glass.
+What goes up but never comes down? | Your age.
+I am a three-digit number. My tens digit is five more than my ones digit and my hundreds digit is eight less than my tens digit. What number am I? | 194.
+I am tall when I am young and short when I am old. What am I? | A candle.
+Forward I am heavy, backward I am not. What am I? | The word "ton": backward it reads "not".
+What has legs but cannot walk? | A table.
+How many IPv4 addresses are possible in theory? | 4,294,967,296, about 4.3 billion: 2 to the power of 32.
+What comes next: 1, 11, 21, 1211, 111221, ...? | 312211. Each term describes the one before: 111221 is three 1s, two 2s, one 1.
+What is 0xFF in ordinary decimal? | 255.
+One hundred closed doors are numbered 1 to 100. Person 1 opens every door, person 2 toggles every 2nd door, person 3 every 3rd, and so on up to person 100. Which doors end up open? | The perfect squares: 1, 4, 9 ... 100. Only they have an odd number of divisors.
+How many times do the hands of a clock overlap in 12 hours? | 11 times. They meet every 12/11 of an hour, about every 65 minutes, and the twelfth meeting is the next 12 o'clock itself.
+Which word is pronounced the same if you take away four of its five letters? | QUEUE: it sounds like Q.
+Where does today come before yesterday? | In the dictionary.
+What is 111,111,111 multiplied by 111,111,111? | 12,345,678,987,654,321.
+A farmer must get a fox, a chicken and a sack of grain across a river in a boat that holds him and one item. The fox eats the chicken and the chicken eats the grain if left alone. How does he do it? | Chicken across; back alone; fox across; bring the chicken back; grain across; back alone; chicken across.
+If 3 cats catch 3 mice in 3 minutes, how many cats are needed to catch 100 mice in 100 minutes? | 3 cats. Each cat catches one mouse every 3 minutes, so in 100 minutes each catches 33 and a third.
+What has hands but cannot clap? | A clock.
+What comes next: 2, 3, 5, 7, 11, 13, ? | 17. These are the prime numbers.
+Ten people each shake hands once with every other person. How many handshakes are there? | 45, which is 10 times 9 divided by 2.
+What is the only number whose name has its letters in alphabetical order? | Forty.
+What can travel around the world while staying in a corner? | A stamp.
+What has a neck but no head? | A bottle.
+What comes next: 1, 3, 6, 10, 15, ? | 21. These are the triangular numbers.
+The more you take, the more you leave behind. What are they? | Footsteps.
+A system has 99.9% uptime, "three nines". Roughly how much downtime is that in a year? | About 8.8 hours: 0.1% of 8,760 hours.
+What word is always spelled wrong in the dictionary? | "Wrong".
+A doctor gives you three pills and says to take one every half hour. How long do they last? | One hour: one now, one at 30 minutes, one at 60.
+What gets bigger the more you take away? | A hole.
+What has a thumb and four fingers but is not alive? | A glove.
+What is 5 XOR 3? | 6. In binary 101 XOR 011 is 110.
+You flip a fair coin five times and get heads every time. What is the chance of heads on the sixth flip? | 50%. The coin has no memory.
+What has an eye but cannot see? | A needle.
+What is the longest word in the English language? | "Smiles", because there is a mile between the first and last letters.
+What goes through cities and fields but never moves? | A road.
+A plane crashes on the border between two countries. Where do they bury the survivors? | You do not bury survivors.
+What is full of holes but still holds water? | A sponge.
+A man buys a horse for £60, sells it for £70, buys it back for £80 and sells it for £90. What is his total profit? | £20: he gains £10 on each round trip.
+A farmer has 17 sheep. All but 9 run away. How many are left? | 9. "All but 9" means nine stayed.
+How many different truth tables can a logic gate with two inputs have? | 16, because there are four input rows and each can output 0 or 1: 2 to the power of 4.
+How many zeros are at the end of 100 factorial? | 24. There are 20 multiples of 5 and 4 multiples of 25 below 100, so 24 factors of 5.
+I have keys but open no locks, space but no room, and you can enter but not go outside. What am I? | A keyboard.
+What kind of room has no doors or windows? | A mushroom.
+What can fill a room but takes up no space? | Light.
+Mary's father has five daughters: Nana, Nene, Nini and Nono. What is the fifth one called? | Mary.
+What can you put in a bucket to make it lighter? | A hole.
+Decode this ROT13 text: PNRFNE. | CAESAR.
+A pen contains pigs and chickens: 20 animals and 56 legs in total. How many pigs are there? | 8 pigs and 12 chickens.
+A woman shoots her husband, holds him underwater for five minutes, then hangs him. Minutes later they enjoy dinner together. How? | She is a photographer: she shot a photograph, developed it in water and hung it up to dry.
+What gets sharper the more you use it? | Your brain.
+What kind of tree can you carry in your hand? | A palm.
+Which is heavier, a kilogram of feathers or a kilogram of steel? | Neither. Both weigh a kilogram.
+Two coins add up to 15p, and one of them is not a 5p coin. What are they? | A 10p and a 5p. The 10p is the one that is not a 5p.
+What English word has three consecutive double letters? | "Bookkeeper": oo, kk, ee.
+What comes next: 3, 6, 11, 18, 27, ? | 38. The gaps grow by 2 each time: 3, 5, 7, 9, 11.
+You are in the dark with a drawer holding ten black socks and ten white ones. What is the fewest socks you must take to be certain of a matching pair? | Three.
+A man is found dead in an empty field with an unopened package beside him. What happened? | The package was his parachute, and it failed to open.
+Name an anagram of LISTEN. | SILENT, or ENLIST, or TINSEL.
+What gets wetter the more it dries? | A towel.
+A man pushes his car to a hotel and tells the owner he is bankrupt. Why? | He is playing Monopoly.
+What has a ring but no finger? | A telephone.
+What do the words level, radar and kayak have in common? | They are palindromes: they read the same backwards.
+How many seconds are there in a week? | 604,800, which is 7 times 24 times 60 times 60.
+Rearrange the letters of NEW DOOR to make one word. | ONE WORD.
+A price rises by 10% and then falls by 10%. Is it back where it started? | No, it ends 1% lower: 1.1 times 0.9 is 0.99.
+What number is a third of a quarter of a fifth of 60? | 1.
+What begins with an E, ends with an E, but contains only one letter? | An envelope.
+You pick one of three doors; one hides a car, two hide goats. The host, who knows where the car is, opens another door to show a goat and offers you a swap. Should you swap? | Yes. Swapping wins two times in three; sticking wins one in three.
+What can you serve but never eat? | A tennis ball.
+Which letter comes next: A, E, F, H, I, K, L, M, N, ? | T. These are the capital letters made only of straight lines, in alphabetical order.
+What comes once in a minute, twice in a moment, but never in a thousand years? | The letter M.
+What comes next: 2, 6, 12, 20, 30, ? | 42. These are n times n+1: 6 times 7 is 42.
+A shirt costs £20 after a 20% discount. What did it cost before? | £25, because £25 less 20% is £20.
+Which word sounds the same when you take away its first letter? | Knight: it becomes "night".
+How many times can you subtract 10 from 100? | Once. After that you are subtracting from 90.
+How many different 4-digit PINs are there, from 0000 to 9999? | 10,000.
+What can you break without ever touching it? | A promise.
+In how many different orders can you arrange the letters of the word CAT? | 6.
+You have one match and walk into a dark room with a candle, a wood stove and a gas lamp. Which do you light first? | The match.
+Using only addition, how can you make 1000 from eight eights? | 888 + 88 + 8 + 8 + 8 = 1000.
+What is the beginning of eternity, the end of time and space, the beginning of every end, and the end of every place? | The letter E.
+What has to be broken before you can use it? | An egg.
+A rooster lays an egg on the peak of a barn roof. Which way does it roll? | Neither: roosters do not lay eggs.
+What comes next: 1, 4, 9, 16, 25, ? | 36. These are the square numbers.
+Strictly speaking, which is heavier, a pound of gold or a pound of feathers? | The feathers. Gold is weighed in troy pounds (about 373 g) and feathers in ordinary pounds (about 454 g).
+What begins with T, ends with T, and has T in it? | A teapot.
+What comes next: 1, 2, 6, 24, 120, ? | 720. Each number is the previous one multiplied by the next whole number.
+Two trains start 120 miles apart and drive towards each other at 60 mph each. A bird flies back and forth between them at 100 mph until they meet. How far does it fly? | 100 miles. The trains meet after one hour, so the bird flies for exactly one hour.
+What comes next: 31, 28, 31, 30, 31, 30, 31, 31, ? | 30, the days in September.
+What goes up and down without moving? | A staircase.
+Three boxes are labelled Apples, Oranges and Mixed, and every label is wrong. You may take one fruit from one box. How do you label them all correctly? | Take a fruit from the box labelled Mixed. Say it is an apple: that box is Apples. The box labelled Oranges cannot be Oranges or Apples, so it is Mixed, and the last box is Oranges.
+Three guests pay £10 each for a room. The clerk realises it costs only £25 and sends the bellboy back with £5. He keeps £2 and gives each guest £1. Now each guest has paid £9, which is £27, and the bellboy has £2, making £29. Where is the missing pound? | There is none. The guests paid £27, which is the £25 room plus the £2 the bellboy kept. Adding the £2 to the £27 is the mistake.
+What building has the most stories? | A library.
+What has words but never speaks? | A book.
+Which three positive whole numbers have the same sum and product? | 1, 2 and 3: 1 + 2 + 3 and 1 x 2 x 3 both make 6.
+What is the angle between the hands of a clock at 3:15? | 7.5 degrees. The minute hand is at 90 degrees and the hour hand has moved a quarter of the way past the 3, to 97.5 degrees.
+Which is faster, hot or cold? | Hot: you can catch a cold.
+What do you see in the middle of March and April that you cannot see at the start or end of either month? | The letter R.
+Which month has 28 days? | All of them.
+A man is found hanging in a locked room with a puddle of water on the floor and no furniture. How did he reach the rope? | He stood on a block of ice, which then melted.
+Four people cross a bridge at night with one torch. They take 1, 2, 5 and 10 minutes, at most two cross together, and a pair walks at the slower pace. What is the fastest total? | 17 minutes: 1 and 2 cross (2), 1 returns (1), 5 and 10 cross (10), 2 returns (2), 1 and 2 cross (2).
+What two words can you make from the letters of ASTRONOMER? | MOON STARER.
+A man must escape a room by one of three exits: a raging fire, assassins with guns, or lions that have not eaten for three years. Which exit is safest? | The lions: after three years without food they are dead.
+Two ropes each burn for exactly an hour, but unevenly. How do you time 45 minutes? | Light rope A at both ends and rope B at one end. When A burns out (30 minutes), light B's other end. B is gone 15 minutes later.
+How can a man go eight days without sleep? | He sleeps at night.
+A man asks a barman for a glass of water. The barman pulls out a gun. The man says thank you and leaves. Why? | He had hiccups, and the shock cured them.
+What has a bottom at the top? | Your legs.
+What is always in front of you but can never be seen? | The future.
+What does the colour FFFFFF mean in a web page? | White: full red, green and blue.
+Eight coins look identical but one is heavier. What is the fewest weighings on a balance scale that always finds it? | Two. Weigh 3 against 3: if they balance, weigh the other two against each other; if not, weigh two coins of the heavier three against each other.
+The town of Konigsberg had seven bridges. Can you cross each exactly once in one walk? | No. Euler proved it: every land mass has an odd number of bridges, and a walk can allow at most two such places.
+What comes next: M, V, E, M, J, S, U, ? | N, for Neptune: the planets in order from the Sun.
+What is so fragile that saying its name breaks it? | Silence.
+How many animals of each kind did Moses take on the ark? | None. It was Noah.
+What comes next: 8, 5, 4, 9, 1, 7, 6, 3, 2, ? | 0. The numbers are in alphabetical order of their names: eight, five, four, nine, one, seven, six, three, two, zero.
+How much dirt is in a hole 3 feet deep, 6 feet long and 4 feet wide? | None. It is a hole.
+Which four-letter word reads the same forwards, backwards and upside down? | NOON.
+If 5 machines take 5 minutes to make 5 widgets, how long do 100 machines take to make 100 widgets? | 5 minutes. Each machine makes one widget in 5 minutes.
+You have a 3-litre jug, a 5-litre jug and plenty of water. How do you measure exactly 4 litres? | Fill the 5, pour into the 3 (2 left in the 5), empty the 3, pour the 2 into it, refill the 5 and top up the 3 (it needs 1). 4 litres remain in the 5.
+If you multiply this number by any other number the answer is always the same. What is it? | Zero.
+A snail climbs 3 m up a 10 m wall each day and slips back 2 m each night. On which day does it reach the top? | Day 8. After 7 days it is at 7 m, and on day 8 it climbs the last 3 m before it can slip.

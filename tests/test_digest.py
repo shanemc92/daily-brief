@@ -305,6 +305,45 @@ class TestGrouping(unittest.TestCase):
         self.assertEqual(joke, {"setup": "Why?", "punch": "Because."})                       # bad lines skipped
         self.assertIn(f'{puzzle["question"]} | {puzzle["answer"]}', digest.BRAINTEASERS)             # no file: built-in list
 
+    def test_second_slot_alternates_brainteaser_and_fact_without_repeats_for_a_year_and_more(self):
+        self.assertGreaterEqual(len(digest.BRAINTEASERS), 183)           # one every second day for a year
+        self.assertGreaterEqual(len(digest.FACTS), 183)
+        start, kinds, seen_q, seen_f = datetime(2026, 12, 14).date(), [], [], []
+        with tempfile.TemporaryDirectory() as empty:
+            for i in range(2 * min(len(digest.BRAINTEASERS), len(digest.FACTS))):
+                second = digest.light_relief(start + timedelta(days=i), empty)[1]
+                kinds.append("fact" in second)
+                (seen_f if "fact" in second else seen_q).append(second.get("fact") or second["question"])
+        self.assertEqual(kinds[:4], [False, True, False, True])           # even ordinal = brainteaser, odd = fact
+        self.assertEqual(len(set(seen_q)), len(seen_q))
+        self.assertEqual(len(set(seen_f)), len(seen_f))
+
+    def test_your_own_facts_replace_the_bundled_ones_and_an_empty_slot_is_left_out(self):
+        odd, even = datetime(2026, 12, 15).date(), datetime(2026, 12, 14).date()
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "facts.txt"), "w", encoding="utf-8") as f:
+                f.write("# mine\nBananas are berries.\n")
+            self.assertEqual(digest.light_relief(odd, d)[1], {"fact": "Bananas are berries."})
+        with mock.patch.object(digest, "FACTS", []), mock.patch.object(digest, "BRAINTEASERS", []), \
+                tempfile.TemporaryDirectory() as empty:
+            self.assertIsNone(digest.light_relief(odd, empty)[1])
+            self.assertIsNone(digest.light_relief(even, empty)[1])
+            page = digest.relief_html(None, digest.light_relief(odd, empty))
+        self.assertIn("Joke of the day", page)
+        self.assertIn("pair solo", page)                                  # the joke fills the row alone
+        self.assertNotIn("Brainteaser", page)
+
+    def test_a_fact_day_renders_did_you_know_and_a_scraped_puzzle_still_wins_on_brainteaser_days(self):
+        odd, even = datetime(2026, 12, 15).date(), datetime(2026, 12, 14).date()
+        with tempfile.TemporaryDirectory() as empty:
+            fact = digest.light_relief(odd, empty)
+            page = digest.relief_html(None, fact)
+            self.assertIn("Did you know?", page)
+            self.assertNotIn("Show the answer", page)
+            scraped = {"question": "Q?", "answer": "A.", "link": "https://example.com/p", "source": "example.com"}
+            self.assertEqual(digest.light_relief(even, empty, puzzle=scraped)[1], scraped)
+            self.assertNotEqual(digest.light_relief(odd, empty, puzzle=scraped)[1], scraped)   # facts are not displaced
+
     def test_built_in_entries_are_well_formed_and_the_checkable_answers_are_right(self):
         for item in digest.JOKES + digest.BRAINTEASERS:
             self.assertEqual(len(item.split(" | ")), 2, item)

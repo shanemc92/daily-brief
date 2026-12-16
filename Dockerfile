@@ -14,6 +14,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY digest.py .
+COPY content ./content
 USER app
 
 # Exec form, so digest.py is PID 1 and receives SIGTERM from `docker stop` (it has a handler for it).

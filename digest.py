@@ -604,56 +604,7 @@ JOKES = [
     "Why did the firewall get invited to the party? | It knew exactly who to let in.",
 ]
 
-BRAINTEASERS = [
-    "A farmer has 17 sheep. All but 9 run away. How many are left? | 9. \"All but 9\" means nine stayed.",
-    "I have keys but open no locks, space but no room, and you can enter but not go outside. What am I? | A keyboard.",
-    "A bat and a ball cost £1.10 together. The bat costs £1 more than the ball. How much is the ball? | 5p. "
-    "(Not 10p: then the bat would be £1.10 and the pair £1.20.)",
-    "If 5 machines take 5 minutes to make 5 widgets, how long do 100 machines take to make 100 widgets? | "
-    "5 minutes. Each machine makes one widget in 5 minutes.",
-    "A patch of lily pads doubles in size every day and covers the whole lake on day 48. On which day was half "
-    "the lake covered? | Day 47.",
-    "You overtake the person in second place in a race. What position are you in now? | Second.",
-    "What word becomes shorter when you add two letters to it? | \"Short\" (it becomes \"shorter\").",
-    "Two fathers and two sons go fishing and each catches one fish, yet only three fish are caught. How? | "
-    "There are only three people: a grandfather, his son and his grandson.",
-    "I speak without a mouth and hear without ears. I have no body, but I come alive with the wind. What am I? | An echo.",
-    "A man pushes his car to a hotel and tells the owner he is bankrupt. Why? | He is playing Monopoly.",
-    "Three switches outside a closed room control one bulb inside. You may flip the switches as you like, "
-    "but you can enter the room only once. How do you find the right switch? | Turn switch 1 on for a few minutes, "
-    "then off. Turn switch 2 on and go in. Lit bulb: switch 2. Unlit but warm: switch 1. Unlit and cold: switch 3.",
-    "Which is heavier, a kilogram of feathers or a kilogram of steel? | Neither. Both weigh a kilogram.",
-    "What comes next: 1, 11, 21, 1211, 111221, ...? | 312211. Each term describes the one before: "
-    "111221 is three 1s, two 2s, one 1.",
-    "How can you drop a raw egg onto a concrete floor without cracking it? | Concrete is very hard to crack. "
-    "The egg will be fine; the floor won't.",
-    "A clock takes 5 seconds to strike six. How long does it take to strike twelve? | 11 seconds. Six strikes have "
-    "5 gaps of one second, twelve strikes have 11.",
-    "Using only addition, how can you make 1000 from eight eights? | 888 + 88 + 8 + 8 + 8 = 1000.",
-    "Mary's father has five daughters: Nana, Nene, Nini and Nono. What is the fifth one called? | Mary.",
-    "Which month has 28 days? | All of them.",
-    "You pick one of three doors; one hides a car, two hide goats. The host, who knows where the car is, opens "
-    "another door to show a goat and offers you a swap. Should you swap? | Yes. Swapping wins two times in three; "
-    "sticking wins one in three.",
-    "Two ropes each burn for exactly an hour, but unevenly. How do you time 45 minutes? | Light rope A at both ends "
-    "and rope B at one end. When A burns out (30 minutes), light B's other end. B is gone 15 minutes later.",
-    "You have a 3-litre jug, a 5-litre jug and plenty of water. How do you measure exactly 4 litres? | Fill the 5, "
-    "pour into the 3 (2 left in the 5), empty the 3, pour the 2 into it, refill the 5 and top up the 3 (it needs 1). "
-    "4 litres remain in the 5.",
-    "Looking at a portrait, a man says: \"Brothers and sisters I have none, but that man's father is my father's "
-    "son.\" Who is in the portrait? | His son.",
-    "What comes once in a minute, twice in a moment, but never in a thousand years? | The letter M.",
-    "The more you take, the more you leave behind. What are they? | Footsteps.",
-    "I have cities but no houses, mountains but no trees, water but no fish. What am I? | A map.",
-    "How many times can you subtract 10 from 100? | Once. After that you are subtracting from 90.",
-    "A doctor gives you three pills and says to take one every half hour. How long do they last? | One hour: "
-    "one now, one at 30 minutes, one at 60.",
-    "A snail climbs 3 m up a 10 m wall each day and slips back 2 m each night. On which day does it reach the top? | "
-    "Day 8. After 7 days it is at 7 m, and on day 8 it climbs the last 3 m before it can slip.",
-    "What has a head and a tail but no body? | A coin.",
-    "What gets wetter the more it dries? | A towel.",
-    "What can travel around the world while staying in a corner? | A stamp.",
-]
+CONTENT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "content")   # bundled lists (see Dockerfile)
 
 
 def load_pairs(path, builtin):
@@ -669,6 +620,19 @@ def load_pairs(path, builtin):
                 if a.strip() and b.strip():
                     out.append(f"{a.strip()} | {b.strip()}")
     return out or builtin
+
+
+def load_lines(path, builtin):
+    """Non-blank, non-comment lines of path (replacing the built-in list when it has any)."""
+    if not os.path.isfile(path):
+        return builtin
+    with open(path, encoding="utf-8") as f:
+        out = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    return out or builtin
+
+
+BRAINTEASERS = load_pairs(os.path.join(CONTENT, "brainteasers.txt"), [])    # question | answer, about 190
+FACTS = load_lines(os.path.join(CONTENT, "facts.txt"), [])                  # one fact per line, about 195
 
 
 MONTHS = "January February March April May June July August September October November December".split()
@@ -899,18 +863,24 @@ def get_puzzle(day):
 
 
 def light_relief(day, config_dir=None, joke=None, puzzle=None):
-    """(joke, brainteaser) for a date, or None when LIGHT_RELIEF=0. A joke is a dict with setup and punch, a
-    brainteaser one with question and answer (both may also carry link, source and, for a brainteaser, title,
-    options and solution). joke/puzzle (see get_joke, get_puzzle) take the built-in pick's place when given."""
+    """(joke, second) for a date, or None when LIGHT_RELIEF=0. A joke is a dict with setup and punch. The second
+    slot alternates by day: a brainteaser (question and answer, which may also carry link, source, title, options
+    and solution) on even days and a fact ({"fact": text}) on odd days, each list stepping through in order, so
+    neither repeats until it is used up. joke/puzzle (see get_joke, get_puzzle) take the built-in pick's place
+    on a brainteaser day when given. The slot is None when its list is empty."""
     if not LIGHT_RELIEF:
         return None
     config_dir = config_dir or CONFIG
     jokes = load_pairs(os.path.join(config_dir, "jokes.txt"), JOKES)
     puzzles = load_pairs(os.path.join(config_dir, "brainteasers.txt"), BRAINTEASERS)
+    facts = load_lines(os.path.join(config_dir, "facts.txt"), FACTS)
     n = day.toordinal()
     pair = lambda text, keys: dict(zip(keys, (x.strip() for x in text.split("|", 1))))
-    return (joke or pair(jokes[n % len(jokes)], ("setup", "punch")),
-            puzzle or pair(puzzles[(n + 11) % len(puzzles)], ("question", "answer")))
+    if n % 2 == 0:
+        second = puzzle or (pair(puzzles[(n // 2) % len(puzzles)], ("question", "answer")) if puzzles else None)
+    else:
+        second = {"fact": facts[(n // 2) % len(facts)]} if facts else None
+    return (joke or pair(jokes[n % len(jokes)], ("setup", "punch")), second)
 
 
 # ---------- story clustering ----------
@@ -1349,17 +1319,22 @@ def relief_html(comic, fun, word=None):
     if fun:
         joke, puzzle = fun
         lines = lambda text, cls: "".join(f'<p class="{cls}">{esc(t)}</p>' for t in text.split("\n") if t)
-        title = f'<p class="ptitle">{esc(puzzle["title"])}</p>' if puzzle.get("title") else ""
-        opts = ('<ol class="opts" type="A">' + "".join(f"<li>{esc(o)}</li>" for o in puzzle["options"]) + "</ol>"
-                if puzzle.get("options") else "")
-        why_ = "".join(f'<p class="sol">{esc(t)}</p>' for t in puzzle.get("solution", ()))
+        if puzzle and puzzle.get("fact"):
+            right = (f'<div class="puzzle"><div class="kicker">Did you know?</div>{lines(puzzle["fact"], "q")}</div>')
+        elif puzzle:
+            title = f'<p class="ptitle">{esc(puzzle["title"])}</p>' if puzzle.get("title") else ""
+            opts = ('<ol class="opts" type="A">' + "".join(f"<li>{esc(o)}</li>" for o in puzzle["options"]) + "</ol>"
+                    if puzzle.get("options") else "")
+            why_ = "".join(f'<p class="sol">{esc(t)}</p>' for t in puzzle.get("solution", ()))
+            right = (f'<div class="puzzle"><div class="kicker">Brainteaser</div>{title}{lines(puzzle["question"], "q")}{opts}'
+                     f'<details><summary>Show the answer</summary>{lines(puzzle["answer"], "a")}{why_}</details>'
+                     f'{credit(puzzle)}</div>')
+        else:
+            right = ""
         parts.append(
-            '<div class="pair">'
+            f'<div class="pair{"" if right else " solo"}">'
             f'<div class="joke"><div class="kicker">Joke of the day</div>{lines(joke["setup"], "q")}'
-            f'{lines(joke["punch"], "a")}{credit(joke)}</div>'
-            f'<div class="puzzle"><div class="kicker">Brainteaser</div>{title}{lines(puzzle["question"], "q")}{opts}'
-            f'<details><summary>Show the answer</summary>{lines(puzzle["answer"], "a")}{why_}</details>'
-            f'{credit(puzzle)}</div></div>')
+            f'{lines(joke["punch"], "a")}{credit(joke)}</div>{right}</div>')
     if word:
         head = (f'<b>{esc(word["word"])}</b>' + (f' <span class="pron">{esc(word["pron"])}</span>' if word.get("pron") else "")
                 + (f' <i>{esc(word["pos"])}</i>' if word.get("pos") else ""))
@@ -1469,6 +1444,7 @@ a:hover{text-decoration:underline}
 .relief figcaption{max-width:720px;margin:8px auto 0;font-size:.8rem;color:var(--muted);font-style:italic}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
 .pair>div+div{border-left:1px solid var(--soft);padding-left:28px}
+.pair.solo{grid-template-columns:1fr}
 .relief p{margin:.25rem 0 0;font-size:.98rem}
 .relief .a{font-style:italic;color:#33312b}
 .word{border-top:1px solid var(--soft);margin-top:18px;padding-top:12px}
