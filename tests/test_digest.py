@@ -1525,12 +1525,11 @@ class TestCveSplit(unittest.TestCase):
 
 
 class TestNotifyLinks(unittest.TestCase):
-    def test_both_urls_become_buttons_and_one_url_needs_none(self):
+    def test_the_local_copy_becomes_a_button_only_when_both_urls_are_set(self):
         with mock.patch.object(digest, "BASE_URL", "http://nas.lan/briefs"), \
                 mock.patch.object(digest, "S3_PUBLIC_URL", "https://bucket.example/index.html"):
             self.assertEqual(digest.edition_links("2026/12/b.html"),
-                             [("Open at home", "http://nas.lan/briefs/2026/12/b.html"),
-                              ("Open away", "https://bucket.example/index.html")])
+                             [("View report", "http://nas.lan/briefs/2026/12/b.html")])
         with mock.patch.object(digest, "BASE_URL", ""), mock.patch.object(digest, "S3_PUBLIC_URL", "https://b.example/i.html"):
             self.assertEqual(digest.edition_links("x"), [])
         with mock.patch.object(digest, "BASE_URL", "http://nas.lan"), mock.patch.object(digest, "S3_PUBLIC_URL", ""):

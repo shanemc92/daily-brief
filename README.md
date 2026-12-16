@@ -43,7 +43,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `PUID` / `PGID` | `1000` | User the container runs as. Must be able to write `REPORTS_DIR` and `./data` |
 | `SCHEDULE` | `08:00` | 24h `HH:MM` list in `TZ`, e.g. `08:00,17:00`. Always set under compose (empty falls back to `08:00`). For a one-off run use `docker exec daily-brief python /app/digest.py --now` |
 | `TZ` | `UTC` | Schedule, filenames and report times |
-| `REPORT_BASE_URL` | empty | Public URL that maps to `REPORTS_DIR`. ntfy opens `<base>/YYYY/MM/<file>` |
+| `REPORT_BASE_URL` | empty | Public URL that maps to `REPORTS_DIR`. The ntfy "View report" button opens `<base>/YYYY/MM/<file>` (the tap target when `S3_PUBLIC_URL` is empty) |
 | `NTFY_URL` / `NTFY_TOPIC` / `NTFY_TOKEN` | empty | ntfy server, topic, optional bearer token. Empty URL disables notifications |
 | `USER_AGENT` | `daily-brief/1.1 (+https://github.com/shanemc92/daily-brief)` | What every download calls itself. Keep a contact URL in it: some hosts stall an unidentified client until it times out. See "Feed problems" |
 | `FEED_ALERTS` | `1` | ntfy message when a feed starts failing and when it is back. `0` = off. See "Feed problems" |
@@ -76,7 +76,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | Credentials for the bucket. Keep them in `.env` |
 | `S3_REGION` / `S3_ENDPOINT` | `us-east-1` / empty | Region. Set the endpoint for non-AWS storage (MinIO, Cloudflare R2, Backblaze B2) |
 | `S3_KEY` | `index.html` | Object the report is written to, overwritten by every edition |
-| `S3_PUBLIC_URL` | empty | Where that object is served. Used as the ntfy link when `REPORT_BASE_URL` is empty |
+| `S3_PUBLIC_URL` | empty | Where that object is served. Tapping the ntfy notification opens it |
 | `HC_URL` | empty | Optional healthchecks ping per run (`/start`, success, `/fail`) |
 | `RUN_ON_START` | `0` | `1` = also run once when the container starts |
 
@@ -185,7 +185,7 @@ After the two lead stories the report has one block per section, headed with the
 
 ## Home and away links
 
-With both `REPORT_BASE_URL` (your local copy) and `S3_PUBLIC_URL` (the bucket) set, the edition notification carries two buttons, **Open at home** and **Open away**. Tapping the notification itself opens the home link. With only one of the two set you get a single tap-through link and no buttons. The S3 copy is always the latest edition, so an older notification's away link shows today's report.
+With both `S3_PUBLIC_URL` (the bucket) and `REPORT_BASE_URL` (your local copy) set, tapping the edition notification opens the S3 copy, which works from anywhere, and a **View report** button opens that edition's file on your own server. With only one of the two set you get a single tap-through link and no button. The S3 copy is always the latest edition, so tapping an older notification shows today's report, while the button keeps pointing at its own edition.
 
 ## Balancing sections
 

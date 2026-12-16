@@ -176,10 +176,10 @@ def ping(suffix=""):
 
 
 def edition_links(rel):
-    """Buttons for the edition notification when the report can be reached two ways: the local copy (REPORT_BASE_URL,
-    for when you are at home) and the S3 copy (S3_PUBLIC_URL, from anywhere). One way or none needs no buttons."""
+    """The edition notification opens the S3 copy (S3_PUBLIC_URL, reachable from anywhere) when you tap it. When the
+    local copy (REPORT_BASE_URL) exists too, a 'View report' button opens that dated file. One way or none: no button."""
     if BASE_URL and S3_PUBLIC_URL:
-        return [("Open at home", f"{BASE_URL}/{rel}"), ("Open away", S3_PUBLIC_URL)]
+        return [("View report", f"{BASE_URL}/{rel}")]
     return []
 
 
@@ -1780,7 +1780,7 @@ def run(redo=False, day=None):
             f"Lead: {trunc(lead_title, 110)}" if lead_title else "",
             "Watchlist: " + ", ".join(dict.fromkeys(h["source"] for h in highlights)) if highlights else "",
         ])) or "Tips of the day",
-        click=f"{BASE_URL}/{rel}" if BASE_URL else S3_PUBLIC_URL,
+        click=S3_PUBLIC_URL or (f"{BASE_URL}/{rel}" if BASE_URL else ""),
         actions=edition_links(rel),
         priority=4 if any(k["critical"] for k in kept) else 3,
         tags=["rotating_light", "newspaper"] if any(k["critical"] for k in kept) else ["newspaper"],
