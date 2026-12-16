@@ -87,6 +87,7 @@ services:
       EPSS: "${EPSS:-1}"
       PATCH_TUESDAY: "${PATCH_TUESDAY:-1}"
       GROUP_SECTIONS: "${GROUP_SECTIONS:-1}"
+      CVE_SPLIT: "${CVE_SPLIT:-}"
       S3_BUCKET: "${S3_BUCKET:-}"
       S3_ENDPOINT: "${S3_ENDPOINT:-}"
       S3_REGION: "${S3_REGION:-us-east-1}"

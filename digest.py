@@ -87,6 +87,7 @@ FLASH_MAX = 5                                                  # separate messag
 EPSS = os.environ.get("EPSS", "1") != "0"                      # exploit-likelihood chips beside CVEs (FIRST EPSS: public, no key)
 EPSS_URL = os.environ.get("EPSS_URL", "https://api.first.org/data/v1/epss").strip()
 PATCH_TUESDAY = os.environ.get("PATCH_TUESDAY", "1") != "0"   # a banner around Microsoft's monthly security release
+CVE_SPLIT = [x.strip() for x in os.environ.get("CVE_SPLIT", "").split("|") if x.strip()]  # "Vulnerabilities|Security News"
 GROUP_SECTIONS = os.environ.get("GROUP_SECTIONS", "1") != "0"  # the stories after the two leads, one block per section (0 = one ranked grid)
 
 
@@ -1135,6 +1136,18 @@ def priority_hits(text, priority):
     return [k for k in priority if re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", t)]
 
 
+def cve_split(section, text, sections):
+    """CVE_SPLIT='A|B': a story is in A only if it mentions a CVE number, and a security story that does mention
+    one moves from B to A. Everything else keeps the model's choice. Names are matched ignoring case."""
+    if len(CVE_SPLIT) != 2:
+        return section
+    names = {n.lower(): n for n in sections}
+    a, b = (names.get(x.lower()) for x in CVE_SPLIT)
+    if not (a and b) or section not in (a, b):
+        return section
+    return a if CVE_RE.search(text.lower()) else b
+
+
 def matches_priority(members, priority):
     return bool(priority_hits(texts(members), priority))
 
@@ -1629,6 +1642,7 @@ def run(redo=False, day=None):
                 if fails >= 5:
                     sys.exit("model failing repeatedly, aborting")
                 continue
+            section = cve_split(section, texts(new), sections)
             crit = is_critical(new, bool(flag and flag[0]))
             if crit and (section == NONE or score < MIN_SCORE):  # never drop an exploited RCE story on a low score
                 section, score = (crit_section if section == NONE else section), max(score, MIN_SCORE)

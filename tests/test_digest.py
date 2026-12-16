@@ -1346,6 +1346,26 @@ class TestScheduler(unittest.TestCase):
         self.assertEqual(digest.next_wake(run, run), (run, True, True))            # both at once
 
 
+class TestCveSplit(unittest.TestCase):
+    SECTIONS = {"Vulnerabilities": "x", "Security News": "y", "Tech News": "z"}
+
+    def split(self, section, text, rule=("Vulnerabilities", "Security News")):
+        with mock.patch.object(digest, "CVE_SPLIT", list(rule)):
+            return digest.cve_split(section, text, self.SECTIONS)
+
+    def test_a_cve_means_vulnerabilities_and_none_means_security_news(self):
+        self.assertEqual(self.split("Security News", "Router flaw CVE-2026-0342 is exploited"), "Vulnerabilities")
+        self.assertEqual(self.split("Vulnerabilities", "Zero-day hits VPN gateways, no identifier yet"), "Security News")
+        self.assertEqual(self.split("Vulnerabilities", "patched cve-2026-0001"), "Vulnerabilities")      # case does not matter
+        self.assertEqual(self.split("Security News", "Ransomware gang leaks files"), "Security News")
+
+    def test_other_sections_and_an_unset_rule_change_nothing(self):
+        self.assertEqual(self.split("Tech News", "Browser fixes CVE-2026-0001"), "Tech News")
+        self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=()), "Security News")
+        self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=("Vulnerabilities", "Nope")), "Security News")
+        self.assertEqual(self.split("Security News", "CVE-2026-0001", rule=("vulnerabilities", "security news")), "Vulnerabilities")
+
+
 class TestSectionBlocks(unittest.TestCase):
     ORDER = ["Vulnerabilities", "Security News", "Tech News", "Homelab"]
 

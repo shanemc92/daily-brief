@@ -55,6 +55,7 @@ Starting points are in `examples/` (`general` and `security`). All three files a
 | `WINDOW_HOURS` | `24` | Ignore items older than this. Raise it (48) if you might miss a run |
 | `MAX_STORIES` | `30` | Most stories per edition, best-ranked first |
 | `GROUP_SECTIONS` | `1` | After the two lead stories, one block per section (in the order of `interests.md`) instead of one ranked grid. `0` = the flat grid |
+| `CVE_SPLIT` | empty | `Vulnerabilities|Security News`: a hard rule that only stories mentioning a CVE number are in the first section and the rest of the security stories are in the second. See "Grouping by section" |
 | `SECTION_SHARE` | empty | Percent of `MAX_STORIES` per section, e.g. `Security News:40,Vulnerabilities:30,Tech News:20`. See below |
 | `PRIORITY_BOOST` | `2` | Rank bonus for stories that mention a keyword from `## Priority` in `interests.md` |
 | `LIGHT_RELIEF` | `1` | A joke and a brainteaser at the bottom. `0` = off. See "Comic, joke and brainteaser" |
@@ -171,6 +172,8 @@ A story only becomes a tip when the model calls it a tip (a practical tip, a new
 ## Grouping by section
 
 After the two lead stories the report has one block per section, headed with the section's name and in the order the sections appear in `interests.md` (put the one you care about most first). Inside a block the best-ranked story comes first. A section with nothing in it gets no block, and the section name is not repeated above each headline. The two leads, the tips and the Entertainment section are not affected. `GROUP_SECTIONS=0` goes back to a single ranked grid where every story names its section.
+
+`CVE_SPLIT=Vulnerabilities|Security News` keeps two sections apart where a small model blurs them: a story the model files under either one goes to the first if its headline or summary (or any outlet's that was merged into it) contains a CVE number, and to the second if not. Stories filed anywhere else are left alone.
 
 ## Balancing sections
 
