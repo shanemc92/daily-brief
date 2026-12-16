@@ -1,4 +1,6 @@
-FROM python:3.12-slim
+# CI builds from a mirror of this image (--build-arg BASE_IMAGE=...) because Docker Hub rate-limits shared runners.
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.source="https://github.com/shanemc92/daily-brief" \
       org.opencontainers.image.description="Local-LLM RSS digest: ranked, deduplicated newspaper-style HTML report" \
       org.opencontainers.image.licenses="MIT"
