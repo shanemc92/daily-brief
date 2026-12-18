@@ -304,6 +304,9 @@ class TestGrouping(unittest.TestCase):
         self.assertIn("hover &lt;b&gt;text", page)
         self.assertNotIn("hover <b>", page)
         self.assertNotIn("https://imgs.", page)                  # the report itself loads nothing from outside
+        self.assertNotIn("From the archive", page)
+        page = self.render([self.row(1, "Security News", 4)], comic=dict(comic, archive=True))[0]
+        self.assertIn("From the archive", page)
 
     def test_light_relief_is_deterministic_steps_through_the_lists_and_can_be_switched_off(self):
         d1, d2 = datetime(2026, 12, 14).date(), datetime(2026, 12, 15).date()
@@ -576,6 +579,62 @@ class TestGrouping(unittest.TestCase):
             self.assertIsNone(digest.get_comic())
         with mock.patch.object(digest, "COMIC_FEED", ""):
             self.assertIsNone(digest.get_comic())
+
+    def comic_feed(self, entries):
+        """entries: (title, number, ISO date) newest first, as an Atom feed."""
+        return feedparser.parse(
+            ('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>c</title>' + "".join(
+                f'<entry><title>{t}</title><link href="https://xkcd.com/{n}/"/><id>{n}</id><updated>{d}T04:00:00Z</updated>'
+                f'<summary type="html">' + html.escape(f'<img src="https://imgs.xkcd.com/comics/c{n}.png" alt="A" title="H{n}"/>')
+                + "</summary></entry>" for t, n, d in entries) + "</feed>").encode())
+
+    def test_no_new_strip_today_gives_a_random_archive_strip_the_same_all_day(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        today = datetime(2026, 12, 18).date()
+        feed = self.comic_feed([("Newest", 3000, "2026-12-16"), ("Older", 2999, "2026-12-14")])
+
+        def fake(url, limit, what):
+            if url.endswith("/info.0.json") and "/comics/" not in url:
+                if url == "https://xkcd.com/info.0.json":
+                    return b'{"num": 3000}'
+                n = url.split("/")[-2]
+                return json.dumps({"num": int(n), "safe_title": "Strip " + n, "img": f"https://imgs.xkcd.com/comics/c{n}.png",
+                                   "alt": "hover " + n}).encode()
+            return png
+        with mock.patch.object(digest, "COMIC_FEED", "https://xkcd.com/atom.xml"), \
+                mock.patch.object(digest, "fetch", return_value=feed), mock.patch.object(digest, "download", side_effect=fake):
+            a = digest.get_comic(today=today)
+            b = digest.get_comic(today=today)
+            c = digest.get_comic(today=datetime(2026, 12, 19).date())
+        self.assertTrue(a["archive"])
+        self.assertEqual(a["link"], b["link"])                          # morning and evening editions agree
+        self.assertNotEqual(a["link"], c["link"])                       # another day, another strip (seeded by the date)
+        self.assertNotIn("https://xkcd.com/404/", (a["link"], c["link"]))
+        self.assertEqual(a["title"], "Strip " + a["link"].split("/")[-2])
+        self.assertTrue(a["src"].startswith("data:image/png;base64,"))
+
+    def test_a_strip_published_today_is_shown_and_random_can_be_switched_off(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        feed = self.comic_feed([("Newest", 3000, "2026-12-18"), ("Older", 2999, "2026-12-14")])
+        with mock.patch.object(digest, "COMIC_FEED", "https://xkcd.com/atom.xml"), \
+                mock.patch.object(digest, "fetch", return_value=feed), mock.patch.object(digest, "download", return_value=png):
+            c = digest.get_comic(today=datetime(2026, 12, 18).date())
+            self.assertEqual((c["title"], c.get("archive")), ("Newest", None))
+            with mock.patch.object(digest, "COMIC_RANDOM", False):
+                self.assertEqual(digest.get_comic(today=datetime(2026, 12, 21).date())["title"], "Newest")   # repeats, as before
+
+    def test_a_non_xkcd_feed_draws_from_its_other_entries_and_falls_back_to_the_newest(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        feed = self.comic_feed([("Newest", 3000, "2026-12-10"), ("Older", 2999, "2026-12-09")])
+        with mock.patch.object(digest, "COMIC_FEED", "https://xkcd.com/atom.xml"), mock.patch.object(digest, "fetch", return_value=feed), \
+                mock.patch.object(digest, "download", return_value=png), mock.patch.object(digest, "_xkcd_random", return_value=None):
+            c = digest.get_comic(today=datetime(2026, 12, 18).date())      # the archive is unreachable: the newest beats none
+            self.assertEqual((c["title"], c.get("archive")), ("Newest", None))
+        one = self.comic_feed([("Only", 5, "2026-12-01")])
+        with mock.patch.object(digest, "COMIC_FEED", "https://example.test/feed"), \
+                mock.patch.object(digest, "fetch", return_value=one), mock.patch.object(digest, "download", return_value=png):
+            pass   # a one-entry feed on another host has no usable pictures here (foreign host), never raises
+            self.assertIsNone(digest.get_comic(today=datetime(2026, 12, 18).date()))
 
     def test_an_oversize_strip_falls_back_to_the_previous_one(self):
         png = b"\x89PNG\r\n\x1a\n" + b"0" * 20

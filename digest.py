@@ -128,6 +128,7 @@ JOKE_URL = text("JOKE_URL")                                # a day's joke page, 
 WORD_URL = text("WORD_URL")                                # e.g. https://www.dictionary.com/word-of-the-day; empty = no word of the day
 PUZZLE_URL = text("PUZZLE_URL")                            # daily puzzle page of dailybrainchallenge.org; empty = built-in
 COMIC_FEED = text("COMIC_FEED")                            # e.g. https://xkcd.com/atom.xml, empty = no comic
+COMIC_RANDOM = flag("COMIC_RANDOM", True)                  # no new strip today: show a random older one instead of repeating
 PRIORITY_BOOST = number("PRIORITY_BOOST", 2.0, lo=0.0)     # rank bonus for a story that mentions a "## Priority" keyword
 MAX_STORIES = number("MAX_STORIES", 30, lo=1)
 MIN_STORIES = number("MIN_STORIES", 0, lo=0)               # fewest stories: short of it, the best below-MIN_SCORE items fill in
@@ -507,9 +508,72 @@ MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (
 COMIC_MAX = 4 * 1024 * 1024  # the picture is embedded in the page, so a huge one would bloat every report
 
 
-def get_comic(health=None):
-    """Latest entry of COMIC_FEED that has a picture, as {title, link, alt, hover, src} with the picture embedded
-    as a data: URI (so the report itself makes no external request). Never raises: no comic is not an error."""
+def _comic_from_entry(e, host, root):
+    """One feed entry as a comic dict, or None when it is not usable (promo link, foreign or oversize or non-image picture)."""
+    link = (e.get("link") or "").strip()
+    if (urlparse(link).hostname or "").lower() not in (host, root, "www." + root):
+        return None  # e.g. xkcd's store.xkcd.com promotions
+    p = _Img()
+    p.feed(e.get("summary") or (e.get("content") or [{}])[0].get("value", "") or "")
+    src = (p.img or {}).get("src", "")
+    img_host = (urlparse(src).hostname or "").lower()
+    if urlparse(src).scheme != "https" or not (img_host == root or img_host.endswith("." + root)):
+        return None  # only pictures hosted by the comic's own site
+    return _comic_picture(dict(title=clean(e.get("title", ""), 120), link=link, alt=clean(p.img.get("alt", ""), 200),
+                               hover=clean(p.img.get("title", ""), 600)), src)
+
+
+def _comic_picture(comic, src):
+    """Download the picture and embed it as a data: URI. None when it is too big or not a PNG/JPEG/GIF."""
+    try:
+        data = download(src, COMIC_MAX, "image")
+    except FeedError as err:
+        if "larger than" not in str(err):
+            raise
+        log(f"comic skipped, too big: {comic['link']}")
+        return None
+    mime = next((m for sig, m in MAGIC if data.startswith(sig)), None)
+    if not mime:
+        return None
+    return dict(comic, src=f"data:{mime};base64,{base64.b64encode(data).decode()}")
+
+
+def _entry_day(e):
+    """The local date an entry was published, or None when the feed gives no date."""
+    t = e.get("published_parsed") or e.get("updated_parsed")
+    if not t:
+        return None
+    return datetime(*t[:6], tzinfo=timezone.utc).astimezone(TZ).date()
+
+
+def _xkcd_random(rng, tries=4):
+    """A random strip from xkcd's archive, through xkcd's own JSON interface (https://xkcd.com/info.0.json)."""
+    latest = int(json.loads(download("https://xkcd.com/info.0.json", 20000, "json"))["num"])
+    for _ in range(tries):
+        n = rng.randint(1, latest)
+        if n == 404:
+            continue  # the joke strip that is a 404 page
+        try:
+            info = json.loads(download(f"https://xkcd.com/{n}/info.0.json", 20000, "json"))
+            src = info.get("img") or ""
+            if urlparse(src).scheme != "https" or not (urlparse(src).hostname or "").endswith("xkcd.com"):
+                continue
+            c = _comic_picture(dict(title=clean(info.get("safe_title") or info.get("title", ""), 120),
+                                    link=f"https://xkcd.com/{n}/", alt="", hover=clean(info.get("alt", ""), 600)), src)
+            if c:
+                c["alt"] = c["title"]
+                return c
+        except (FeedError, ValueError, KeyError, requests.RequestException):
+            continue  # an interactive strip, a missing number or a hiccup: draw again
+    return None
+
+
+def get_comic(health=None, today=None):
+    """The newest entry of COMIC_FEED that has a picture, as {title, link, alt, hover, src} with the picture embedded
+    as a data: URI (so the report itself makes no external request). When the newest entry was not published today
+    (so the earlier editions already showed it) and COMIC_RANDOM is on, an older one is picked at random instead,
+    the same one all day: from xkcd's whole archive for xkcd, from the feed's other entries otherwise, with a small
+    "From the archive" note. Never raises: no comic is not an error."""
     if not COMIC_FEED:
         return None
     try:
@@ -522,29 +586,34 @@ def get_comic(health=None):
     try:
         host = (urlparse(COMIC_FEED).hostname or "").lower()
         root = host[4:] if host.startswith("www.") else host
-        for e in feed.entries[:10]:
-            link = (e.get("link") or "").strip()
-            if (urlparse(link).hostname or "").lower() not in (host, root, "www." + root):
-                continue  # e.g. xkcd's store.xkcd.com promotions
-            p = _Img()
-            p.feed(e.get("summary") or (e.get("content") or [{}])[0].get("value", "") or "")
-            src = (p.img or {}).get("src", "")
-            img_host = (urlparse(src).hostname or "").lower()
-            if urlparse(src).scheme != "https" or not (img_host == root or img_host.endswith("." + root)):
-                continue  # only pictures hosted by the comic's own site
-            try:
-                data = download(src, COMIC_MAX, "image")
-            except FeedError as err:
-                if "larger than" not in str(err):
-                    raise
-                log(f"comic skipped, too big: {link}")
-                continue  # try the previous strip instead of having no comic at all
-            mime = next((m for sig, m in MAGIC if data.startswith(sig)), None)
-            if not mime:
-                continue
-            return dict(title=clean(e.get("title", ""), 120), link=link, alt=clean(p.img.get("alt", ""), 200),
-                        hover=clean(p.img.get("title", ""), 600),
-                        src=f"data:{mime};base64,{base64.b64encode(data).decode()}")
+        today = today or datetime.now(TZ).date()
+        entries = feed.entries[:10]
+        newest_day = _entry_day(entries[0]) if entries else None
+        stale = COMIC_RANDOM and newest_day is not None and newest_day < today
+        if stale:
+            rng = random.Random(today.toordinal())
+            if root == "xkcd.com":
+                try:
+                    c = _xkcd_random(rng)
+                except Exception as e:
+                    log(f"comic archive skipped: {why(e)}")
+                    c = None
+                if c:
+                    c["archive"] = True
+                    return c
+            elif len(entries) > 1:
+                older = entries[1:]
+                rng.shuffle(older)
+                for e in older:
+                    c = _comic_from_entry(e, host, root)
+                    if c:
+                        c["archive"] = True
+                        return c
+            # no archive to draw from: fall through to the newest, which beats no comic
+        for e in entries:
+            c = _comic_from_entry(e, host, root)  # an oversize strip falls back to the previous one
+            if c:
+                return c
     except Exception as e:
         log(f"comic skipped: {why(e)}")
     return None
@@ -1496,7 +1565,8 @@ def relief_html(comic, fun, word=None):
     parts = []
     if comic:
         hover = (f'<figcaption><b>{esc(comic["title"])}</b>'
-                 + (f" &mdash; {esc(comic['hover'])}" if comic["hover"] else "") + "</figcaption>")
+                 + (f" &mdash; {esc(comic['hover'])}" if comic["hover"] else "")
+                 + (' <i class="credit">From the archive</i>' if comic.get("archive") else "") + "</figcaption>")
         parts.append(f'<figure><a href="{esc(comic["link"])}" rel="noopener noreferrer"><img src="{esc(comic["src"])}" '
                      f'alt="{esc(comic["alt"] or comic["title"])}"></a>{hover}</figure>')
     if fun:

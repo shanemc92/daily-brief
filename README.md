@@ -81,6 +81,7 @@ At start-up the log warns when a number is out of range (it is clamped) and when
 | `PUZZLE_URL` | empty | Optional: scrape the brainteaser from this page instead of the bundled list (it replaces the brainteaser on brainteaser days only), e.g. `https://dailybrainchallenge.org/daily-puzzle` |
 | `WORD_URL` | empty | Add a word of the day from this page, e.g. `https://www.dictionary.com/word-of-the-day` |
 | `COMIC_FEED` | empty | Feed whose newest picture entry is embedded at the bottom, e.g. `https://xkcd.com/atom.xml` |
+| `COMIC_RANDOM` | `1` | No new strip today: show a random older one (the same all day, marked "From the archive") instead of repeating the newest. xkcd draws from its whole archive through its own JSON interface, any other comic from the feed's other entries. `0` = repeat the newest |
 | `MIN_SCORE` | `2` | Model score 1-5, items below are hidden |
 | `PAPER_NAME` | `The Daily Brief` | Masthead |
 | `DEDUPE_THRESHOLD` | `0.35` | Story similarity needed to merge two items (0-1). Lower merges more |
