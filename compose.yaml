@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   ollama:
-    image: ollama/ollama:0.40.22   # pinned: a surprise upgrade can change model behaviour. Dependabot proposes bumps.
+    image: ollama/ollama:0.40.25   # pinned: a surprise upgrade can change model behaviour. Dependabot proposes bumps.
     container_name: daily-brief-ollama
     restart: unless-stopped
     logging: *logging
