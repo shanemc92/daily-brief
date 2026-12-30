@@ -1686,10 +1686,10 @@ PAGE = """<!doctype html>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhhMWMxYyIvPjxyZWN0IHg9IjYiIHk9IjYiIHdpZHRoPSIyMCIgaGVpZ2h0PSI0LjUiIHJ4PSIuOCIgZmlsbD0iI2Y0ZjBlNiIvPjxyZWN0IHg9IjYiIHk9IjEzLjUiIHdpZHRoPSI4LjUiIGhlaWdodD0iNi41IiBmaWxsPSIjZjRmMGU2Ii8+PHBhdGggZD0iTTE3LjUgMTQuNGg4LjVNMTcuNSAxNy40aDguNU0xNy41IDIwLjRoOC41TTYgMjMuOWgyME02IDI3aDEzIiBzdHJva2U9IiNmNGYwZTYiIHN0cm9rZS13aWR0aD0iMS43Ii8+PC9zdmc+">
 <script>@@JS@@</script>
 <style>
-:root{--paper:#f4f0e6;--ink:#1c1b18;--muted:#6b665a;--rule:#1c1b18;--soft:#bfb8a5;--accent:#8a1c1c;--panel:#ebe5d4;--body:#33312b;--on-accent:#fff}
-:root[data-theme=dark]{color-scheme:dark;--paper:#000;--ink:#ececec;--muted:#9b9b9b;--rule:#b8b8b8;--soft:#3a3a3a;--accent:#ff6b5e;--panel:#111;--body:#cfcfcf;--on-accent:#000}
+:root{--paper:#f4f0e6;--ink:#1c1b18;--muted:#6b665a;--rule:#1c1b18;--soft:#bfb8a5;--accent:#8a1c1c;--panel:#ebe5d4;--body:#33312b;--on-accent:#fff;--grain:url("@@GRAIN@@")}
+:root[data-theme=dark]{color-scheme:dark;--grain:none;--paper:#000;--ink:#ececec;--muted:#9b9b9b;--rule:#b8b8b8;--soft:#3a3a3a;--accent:#ff6b5e;--panel:#111;--body:#cfcfcf;--on-accent:#000}
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 Georgia,"Times New Roman",serif}
+body{margin:0;background:var(--paper) var(--grain);color:var(--ink);font:17px/1.5 Georgia,"Times New Roman",serif}
 .page{max-width:1120px;margin:0 auto;padding:22px 28px 40px}
 .masthead{position:relative;text-align:center;border-bottom:4px double var(--rule);padding-bottom:10px}
 #mode{position:absolute;top:0;right:0;width:24px;height:24px;padding:0;font:15px/22px Georgia,serif;text-align:center;border:1px solid var(--soft);border-radius:50%;background:transparent;color:var(--muted);cursor:pointer}
@@ -1771,7 +1771,18 @@ THEME_JS = (
     'document.addEventListener("DOMContentLoaded",function(){set(d.getAttribute("data-theme"));'
     'document.getElementById("mode").addEventListener("click",function(){var t=d.getAttribute("data-theme")==="dark"?"light":"dark";'
     'set(t);try{localStorage.setItem(k,t)}catch(e){}})})})();')
-PAGE = PAGE.replace("@@JS@@", THEME_JS).replace(
+# Newsprint grain for the light page: fine fibres over a slow mottle, drawn by the browser from a tiny inline SVG
+# (img-src data: already allows it, so still no outside request). Dark mode and print switch it off.
+GRAIN_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'>"
+    "<filter id='f' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'>"
+    "<feTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' seed='7' stitchTiles='stitch'/>"
+    "<feColorMatrix values='0 0 0 0 .35  0 0 0 0 .29  0 0 0 0 .18  .34 0 0 0 -.12'/></filter>"
+    "<filter id='m' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'>"
+    "<feTurbulence type='fractalNoise' baseFrequency='.012' numOctaves='3' seed='3' stitchTiles='stitch'/>"
+    "<feColorMatrix values='0 0 0 0 .45  0 0 0 0 .36  0 0 0 0 .2  .13 0 0 0 -.045'/></filter>"
+    "<rect width='100%' height='100%' filter='url(#m)'/><rect width='100%' height='100%' filter='url(#f)'/></svg>")
+PAGE = PAGE.replace("@@GRAIN@@", "data:image/svg+xml," + quote(GRAIN_SVG)).replace("@@JS@@", THEME_JS).replace(
     "@@HASH@@", "sha256-" + base64.b64encode(hashlib.sha256(THEME_JS.encode()).digest()).decode())
 
 

@@ -204,6 +204,9 @@ class TestGrouping(unittest.TestCase):
         self.assertIn("@media print{:root,:root[data-theme=dark]{--paper:#fff", page)   # a dark page still prints light
         self.assertNotIn("@@", page)
         self.assertNotIn("$", scripts[0])                                      # Template would choke on a stray $
+        self.assertIn('--grain:url("data:image/svg+xml,', page)                  # paper texture, inline, light only
+        self.assertIn("color-scheme:dark;--grain:none", page)
+        self.assertNotIn("@@GRAIN@@", page)
         self.assertNotIn("matchMedia", scripts[0])                             # light is always the default, never the device setting
 
     @staticmethod

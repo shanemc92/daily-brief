@@ -229,7 +229,7 @@ When a story reports an RCE-type flaw (remote code execution, command injection,
 
 ![The top of the same edition in dark mode: black background, white and grey text, red accents](docs/screenshot-dark.png)
 
-A small moon icon sits in the top right corner of every report (a sun when dark is on). One click turns the page black with white and grey text and brighter red accents, and the choice is remembered in the browser (`localStorage`). The default is always the light page, whatever the device's own setting says. Printing and PDF export always use the light page. The page's content-security policy allows exactly one inline script, by its hash, and still no other script and no outside request. Without JavaScript the button is hidden and the page stays light.
+A small moon icon sits in the top right corner of every report (a sun when dark is on). One click turns the page black with white and grey text and brighter red accents, and the choice is remembered in the browser (`localStorage`). The default is always the light page, which has a faint newsprint grain (drawn from a tiny inline SVG, so nothing extra is fetched; dark mode and print leave it off), whatever the device's own setting says. Printing and PDF export always use the light page. The page's content-security policy allows exactly one inline script, by its hash, and still no other script and no outside request. Without JavaScript the button is hidden and the page stays light.
 
 ## Priority keywords
 
